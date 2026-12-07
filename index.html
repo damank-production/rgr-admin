@@ -1,0 +1,3326 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>RGR COMMUNITY // Konsol Administrator &amp; PTT 2 Arah</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MQTT.js untuk Komunikasi & Sinkronisasi Room Real-Time Antar-Perangkat (WSS) -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        chassis: '#090D16',
+                        panel: '#111827',
+                        bezel: '#1F2937',
+                        lcd: '#060B13',
+                    },
+                    boxShadow: {
+                        'ptt-idle': '0 10px 25px -5px rgba(0, 0, 0, 0.7), inset 0 2px 3px rgba(255, 255, 255, 0.12)',
+                        'ptt-active': '0 0 35px rgba(239, 68, 68, 0.55), inset 0 4px 10px rgba(0, 0, 0, 0.6)',
+                        'led-tx': '0 0 10px rgba(239, 68, 68, 0.85)',
+                        'led-rx': '0 0 10px rgba(16, 185, 129, 0.85)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #090D16;
+            color: #F3F4F6;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        input, select, textarea {
+            user-select: text;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0B111E;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #374151;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #4B5563;
+        }
+        .lcd-grid {
+            background-image: 
+                linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
+            background-size: 16px 16px;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: #1F2937;
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38BDF8;
+            cursor: pointer;
+            border: 2px solid #0F172A;
+            box-shadow: 0 0 6px rgba(56, 189, 248, 0.6);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased overflow-x-hidden">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-xs w-full"></div>
+
+    <!-- Banner Pengumuman Admin (Muncul saat Admin mengirim Broadcast Alert) -->
+    <div id="admin-broadcast-banner" class="hidden bg-amber-500 text-gray-950 px-4 py-2 text-xs font-bold flex items-center justify-between gap-3 z-40 shadow-lg">
+        <div class="flex items-center gap-2 min-w-0">
+            <span class="px-1.5 py-0.5 rounded bg-gray-950 text-amber-400 font-mono text-[10px] shrink-0">ADMIN BROADCAST</span>
+            <span id="admin-broadcast-text" class="truncate"></span>
+        </div>
+        <button onclick="dismissBroadcastBanner()" class="px-2 py-0.5 rounded bg-gray-950/20 hover:bg-gray-950/30 text-gray-950 font-mono text-xs shrink-0">&times;</button>
+    </div>
+
+    <!-- Top Navigation / Status Header -->
+    <header class="bg-panel/95 backdrop-blur-md border-b border-gray-800 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
+            <!-- Brand & Role Status -->
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div id="brand-icon-box" class="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0">
+                    <svg class="w-5 h-5 text-gray-950" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                    </svg>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <h1 class="font-bold text-sm sm:text-base tracking-wide text-white truncate">RGR COMMUNITY</h1>
+                        <span id="role-mode-badge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            KONSOL ADMIN
+                        </span>
+                        <span id="net-status-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/10 text-amber-400 border border-amber-500/30">
+                            <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span> MENGHUBUNGKAN...
+                        </span>
+                        <span id="server-telemetry-badge" class="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/10 text-sky-300 border border-sky-500/30">
+                            1 ROOM &bull; 1 ONLINE
+                        </span>
+                        <span id="ftdi-header-badge" class="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-gray-800 text-gray-400 border border-gray-700">
+                            <span class="w-1.5 h-1.5 rounded-full bg-gray-500"></span> FTDI RTS: OFF
+                        </span>
+                    </div>
+                    <p id="header-subtitle" class="text-[11px] text-gray-400 hidden sm:block truncate">Konsol Administrator Server &bull; Manajemen Room Terpusat &amp; PTT 2 Arah</p>
+                </div>
+            </div>
+
+            <!-- Action Controls -->
+            <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button id="btn-copy-client-header" onclick="copyClientInviteLink()" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition" title="Salin tautan khusus Client agar dapat langsung terhubung ke server dan mengakses semua room">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+                    </svg>
+                    <span>Link Client</span>
+                </button>
+
+                <button id="btn-init-audio" onclick="initAudioSystem(true)" class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition shadow-sm">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                    </svg>
+                    <span id="btn-init-audio-text">Aktifkan Mic</span>
+                </button>
+
+                <button id="btn-admin-toggle" onclick="toggleAdminModal()" class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition">
+                    <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    <span id="admin-status-label">Panel Admin</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Mobile Tab Switcher -->
+        <div class="lg:hidden grid grid-cols-3 border-t border-gray-800 bg-chassis text-xs font-semibold">
+            <button onclick="switchMobileTab('console')" id="mob-tab-console" class="py-2.5 text-center border-b-2 border-sky-500 text-sky-400 bg-panel/50">
+                Konsol PTT
+            </button>
+            <button onclick="switchMobileTab('rooms')" id="mob-tab-rooms" class="py-2.5 text-center border-b-2 border-transparent text-gray-400 hover:text-gray-200">
+                Admin Room (<span id="mob-room-count">1</span>)
+            </button>
+            <button onclick="switchMobileTab('audio')" id="mob-tab-audio" class="py-2.5 text-center border-b-2 border-transparent text-gray-400 hover:text-gray-200">
+                Audio &amp; FTDI
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Workstation Grid -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+        <!-- KOLOM KIRI (4 Kolom): Konsol Administrator Room, Server & Daftar Client Terhubung -->
+        <section id="panel-rooms" class="hidden lg:flex lg:col-span-4 flex-col gap-3.5 bg-panel border border-gray-800 rounded-2xl p-4 shadow-xl">
+            
+            <!-- 1. Kontrol Server & Distribusi Link Akses Client -->
+            <div class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-mono uppercase tracking-wider text-gray-400">ID Server / Kode Jaringan</span>
+                    <span id="sync-status-indicator" class="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Auto-Sync Aktif
+                    </span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <input type="text" id="network-code-input" maxlength="24" value="RGR-COMMUNITY-01" class="flex-1 min-w-0 bg-panel border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-emerald-400 uppercase focus:outline-none focus:border-sky-500">
+                    <button onclick="applyNetworkCode()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shrink-0 transition">
+                        Set Server
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+                    <button onclick="copyClientInviteLink()" class="py-1.5 px-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                        <span>Salin Link Client</span>
+                    </button>
+                    <button onclick="forceSyncAllClients()" class="py-1.5 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-semibold flex items-center justify-center gap-1 transition" title="Kirim paksa pembaruan daftar room ke semua client">
+                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                        </svg>
+                        <span>Sync Semua Client</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 2. Panel Administrator: Tambah / Edit Room Baru -->
+            <div id="admin-room-creator" class="bg-chassis border border-amber-500/35 rounded-xl p-3">
+                <div class="flex items-center justify-between mb-2">
+                    <span id="room-form-title" class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                        </svg>
+                        Tambah Room ke Server
+                    </span>
+                    <span id="admin-lock-badge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">ADMIN AKTIF</span>
+                </div>
+
+                <!-- Pesan jika dibuka dalam Mode Client -->
+                <div id="admin-locked-notice" class="hidden bg-panel/80 border border-gray-800 rounded-xl p-3 text-center">
+                    <p class="text-[11px] text-gray-400 mb-2">Anda terhubung sebagai <strong>Client Terminal</strong>. Daftar room dikelola otomatis oleh Konsol Administrator.</p>
+                    <button onclick="toggleAdminModal()" class="w-full py-1.5 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-semibold transition">
+                        Buka Konsol Administrator
+                    </button>
+                </div>
+
+                <!-- Form Tambah / Edit Room (Aktif secara default di Konsol Admin) -->
+                <form id="admin-add-room-form" onsubmit="handleSaveRoom(event)" class="flex flex-col gap-2">
+                    <input type="hidden" id="edit-room-id" value="">
+                    <div>
+                        <label class="block text-[11px] text-gray-400 mb-1">Nama Room / Saluran *</label>
+                        <input type="text" id="new-room-name" required maxlength="30" placeholder="Misal: KANAL KOORDINASI 01" class="w-full bg-panel border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-400">
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] text-gray-400 mb-1">Frekuensi / Kode</label>
+                            <input type="text" id="new-room-freq" maxlength="14" placeholder="156.550 Khz" class="w-full bg-panel border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-sky-400 focus:outline-none focus:border-amber-400">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-gray-400 mb-1">Kategori / Prioritas</label>
+                            <select id="new-room-tag" class="w-full bg-panel border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-amber-400">
+                                <option value="UMUM">UMUM</option>
+                                <option value="TAKTIS">TAKTIS</option>
+                                <option value="GATEWAY">GATEWAY HT</option>
+                                <option value="PRIVAT">PRIVAT</option>
+                                <option value="DARURAT">DARURAT</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] text-gray-400 mb-1">Hak Akses Client</label>
+                            <select id="new-room-access" class="w-full bg-panel border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-amber-400">
+                                <option value="OPEN">Terbuka (2 Arah)</option>
+                                <option value="MONITOR">Monitor (Admin TX)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-gray-400 mb-1">Keterangan</label>
+                            <input type="text" id="new-room-desc" maxlength="45" placeholder="Info saluran..." class="w-full bg-panel border border-gray-700 rounded-lg px-2 py-1.5 text-xs text-gray-300 focus:outline-none focus:border-amber-400">
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 mt-1">
+                        <button type="submit" id="btn-submit-room" class="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs transition shadow-md">
+                            + Tambah &amp; Terbitkan Room
+                        </button>
+                        <button type="button" id="btn-cancel-edit" onclick="cancelEditRoom()" class="hidden py-2 px-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-semibold transition">
+                            Batal
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 3. Sub-Tab Switcher: Daftar Room vs Client Terhubung -->
+            <div class="flex items-center justify-between border-b border-gray-800 pb-2">
+                <div class="flex items-center gap-1.5">
+                    <button type="button" id="subtab-btn-rooms" onclick="switchLeftSubTab('rooms')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition">
+                        Room Aktif (<span id="room-count-badge">1</span>)
+                    </button>
+                    <button type="button" id="subtab-btn-clients" onclick="switchLeftSubTab('clients')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-chassis text-gray-400 hover:text-gray-200 border border-gray-800 transition">
+                        Client Online (<span id="client-count-badge">1</span>)
+                    </button>
+                </div>
+                <button type="button" id="btn-reset-rooms" onclick="resetDefaultRooms()" class="text-[10px] text-gray-500 hover:text-amber-300 transition" title="Reset ke room awal">
+                    Reset Default
+                </button>
+            </div>
+
+            <!-- Sub-Panel A: Daftar Room Terpublikasi -->
+            <div id="subpanel-rooms" class="flex flex-col gap-2">
+                <div class="relative">
+                    <input type="text" id="room-search" oninput="renderRooms()" placeholder="Cari nama room / frekuensi..." class="w-full bg-chassis border border-gray-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-sky-500 transition">
+                    <svg class="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 07 7 0 0114 0z" />
+                    </svg>
+                </div>
+                <div id="room-list" class="flex flex-col gap-2 max-h-[290px] overflow-y-auto pr-1"></div>
+            </div>
+
+            <!-- Sub-Panel B: Monitor Client Terhubung ke Server -->
+            <div id="subpanel-clients" class="hidden flex-col gap-2 max-h-[330px] overflow-y-auto pr-1">
+                <div id="connected-clients-list" class="flex flex-col gap-2"></div>
+            </div>
+        </section>
+
+        <!-- KOLOM TENGAH (4 Kolom): Konsol Utama Transceiver & Admin Broadcast -->
+        <section id="panel-console" class="lg:col-span-4 flex flex-col gap-4 bg-panel border border-gray-800 rounded-2xl p-4 sm:p-5 shadow-2xl">
+            
+            <!-- Layar Utama LCD Transceiver -->
+            <div class="bg-lcd lcd-grid border-2 border-gray-800 rounded-2xl p-4 shadow-inner relative overflow-hidden">
+                <!-- Baris Atas LCD: Nama Room & Status Sinyal -->
+                <div class="flex items-start justify-between gap-2 pb-3 border-b border-gray-800/80">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 mb-1 flex-wrap">
+                            <span id="display-room-tag" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30">UMUM</span>
+                            <span id="display-room-freq" class="text-xs font-mono text-gray-400">156.450 Khz</span>
+                            <span id="display-room-access" class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">2 ARAH</span>
+                        </div>
+                        <h2 id="display-room-name" class="text-lg sm:text-xl font-extrabold tracking-tight text-white truncate">
+                            LOBBY UTAMA
+                        </h2>
+                    </div>
+
+                    <!-- Indikator Mode Transceiver -->
+                    <div id="transceiver-state-pill" class="shrink-0 px-2.5 py-1 rounded-lg bg-gray-900 border border-gray-700 flex items-center gap-1.5">
+                        <span id="transceiver-state-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span id="transceiver-state-text" class="font-mono text-[11px] font-bold text-gray-300">STANDBY</span>
+                    </div>
+                </div>
+
+                <!-- Bagian Caller ID -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 py-3 border-b border-gray-800/80">
+                    <!-- Caller ID Saya -->
+                    <div class="bg-gray-900/90 border border-gray-800 rounded-xl p-2.5">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-[10px] font-mono uppercase tracking-wider text-gray-400">CALLER ID ANDA (TX)</span>
+                            <span class="text-[10px] text-sky-400">Edit</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span>
+                            <input type="text" id="my-caller-id" maxlength="20" value="ADMIN-PUSAT" onchange="saveCallerId()" class="w-full bg-transparent font-mono text-xs sm:text-sm font-bold text-white focus:outline-none focus:bg-gray-800 rounded px-1 -ml-1">
+                        </div>
+                    </div>
+
+                    <!-- Incoming / Active Caller ID -->
+                    <div id="incoming-caller-box" class="bg-gray-900/90 border border-gray-800 rounded-xl p-2.5 transition-colors">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-[10px] font-mono uppercase tracking-wider text-gray-400">CALLER ID AKTIF (RX)</span>
+                            <span id="rx-timer" class="text-[10px] font-mono text-gray-500">00:00</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span id="incoming-caller-dot" class="w-2 h-2 rounded-full bg-gray-600 shrink-0"></span>
+                            <span id="incoming-caller-id" class="font-mono text-xs sm:text-sm font-bold text-gray-400 truncate">--- MENUNGGU ---</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LED BAR TX DAN RX -->
+                <div class="pt-3 flex flex-col gap-3">
+                    <!-- TX LED BAR -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <div class="flex items-center gap-2">
+                                <span id="led-tx-indicator" class="w-3 h-3 rounded-full bg-red-950 border border-red-800 transition-all duration-75"></span>
+                                <span class="font-mono text-xs font-bold tracking-wider text-gray-300">TX LEVEL <span class="text-[10px] font-normal text-gray-500">(TRANSMIT)</span></span>
+                            </div>
+                            <span id="tx-db-value" class="font-mono text-[11px] text-gray-400">-60 dB</span>
+                        </div>
+                        <div id="tx-led-bar" class="grid grid-cols-16 gap-1 h-4 bg-gray-950 p-1 rounded-lg border border-gray-800/90" style="grid-template-columns: repeat(16, minmax(0, 1fr));"></div>
+                    </div>
+
+                    <!-- RX LED BAR -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <div class="flex items-center gap-2">
+                                <span id="led-rx-indicator" class="w-3 h-3 rounded-full bg-emerald-950 border border-emerald-800 transition-all duration-75"></span>
+                                <span class="font-mono text-xs font-bold tracking-wider text-gray-300">RX LEVEL <span class="text-[10px] font-normal text-gray-500">(RECEIVE)</span></span>
+                            </div>
+                            <span id="rx-db-value" class="font-mono text-[11px] text-gray-400">-60 dB</span>
+                        </div>
+                        <div id="rx-led-bar" class="grid grid-cols-16 gap-1 h-4 bg-gray-950 p-1 rounded-lg border border-gray-800/90" style="grid-template-columns: repeat(16, minmax(0, 1fr));"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bar Pengumuman / Broadcast Cepat (Khusus Administrator) -->
+            <form id="admin-broadcast-form" onsubmit="sendAdminBroadcast(event)" class="bg-chassis border border-amber-500/30 rounded-xl p-2.5 flex items-center gap-1.5">
+                <span class="px-1.5 py-1 rounded bg-amber-500/15 text-amber-300 font-mono text-[10px] font-bold shrink-0">INFO ALL</span>
+                <input type="text" id="admin-broadcast-input" maxlength="90" placeholder="Kirim pesan pengumuman ke semua client..." class="flex-1 min-w-0 bg-panel border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-amber-400">
+                <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs shrink-0 transition">
+                    Kirim
+                </button>
+            </form>
+
+            <!-- Kontrol Utama: Tombol PTT (Tekan untuk Bicara) -->
+            <div class="flex flex-col items-center justify-center py-1">
+                <!-- Baris Tombol Pendukung Atas PTT -->
+                <div class="w-full grid grid-cols-2 gap-2 mb-3">
+                    <button id="btn-ptt-latch" onclick="togglePttLatch()" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-chassis hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-gray-300 transition">
+                        <span id="latch-dot" class="w-2 h-2 rounded-full bg-gray-600"></span>
+                        <span>Kunci PTT (Hands-Free)</span>
+                    </button>
+                    <button id="btn-sim-rx" onclick="triggerSimulatedIncomingCall()" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-chassis hover:bg-gray-800 border border-gray-800 text-xs font-semibold text-emerald-400 transition">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                        </svg>
+                        <span>Tes Terima Sinyal (RX)</span>
+                    </button>
+                </div>
+
+                <!-- Tombol Besar PTT -->
+                <div class="relative flex items-center justify-center my-1">
+                    <div id="ptt-outer-ring" class="w-40 h-40 sm:w-44 sm:h-44 rounded-full bg-gradient-to-b from-gray-800 to-gray-950 p-3 border border-gray-700/80 shadow-2xl flex items-center justify-center transition-all duration-150">
+                        <button 
+                            id="btn-ptt"
+                            oncontextmenu="return false;"
+                            class="w-full h-full rounded-full bg-gradient-to-b from-gray-700 via-gray-800 to-gray-900 border-2 border-gray-600 shadow-ptt-idle flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer active:scale-95 transition-all duration-100 focus:outline-none touch-none"
+                        >
+                            <div id="ptt-icon-wrap" class="w-11 h-11 rounded-full bg-gray-900/80 border border-gray-700 flex items-center justify-center text-gray-300 transition-colors">
+                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                                </svg>
+                            </div>
+                            <span id="ptt-main-label" class="font-extrabold text-sm tracking-wider text-white">TEKAN PTT</span>
+                            <span id="ptt-sub-label" class="text-[10px] font-mono text-gray-400">TAHAN UNTUK BICARA</span>
+                        </button>
+                    </div>
+                </div>
+                <p class="text-[11px] text-gray-500 mt-1.5 text-center">Tahan tombol di atas, sentuh layar, atau tahan tombol <kbd class="px-1.5 py-0.5 bg-gray-800 border border-gray-700 rounded text-gray-300 font-mono text-[10px]">SPASI</kbd></p>
+            </div>
+
+            <!-- Log Aktivitas Komunikasi Terkini -->
+            <div class="bg-chassis border border-gray-800 rounded-xl p-3">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400">Log Transmisi &amp; Server</span>
+                    <button onclick="clearLogs()" class="text-[10px] text-gray-500 hover:text-gray-300">Bersihkan</button>
+                </div>
+                <div id="comms-log" class="flex flex-col gap-1.5 max-h-28 overflow-y-auto font-mono text-[11px]">
+                    <div class="text-gray-500 italic">Konsol RGR Community siap. Tambahkan room atau tekan PTT untuk berbicara...</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- KOLOM KANAN (4 Kolom): Pengaturan Audio Terkait & Interface FTDI 232 -->
+        <section id="panel-audio" class="hidden lg:flex lg:col-span-4 flex-col gap-3.5 bg-panel border border-gray-800 rounded-2xl p-4 shadow-xl">
+            <div class="flex items-center justify-between border-b border-gray-800 pb-2.5">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-gray-200 flex items-center gap-1.5">
+                        <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                        </svg>
+                        Pengaturan Audio &amp; FTDI HT
+                    </h2>
+                    <p class="text-[11px] text-gray-500">Kalibrasi DSP audio &amp; gateway FTDI 232 RTS</p>
+                </div>
+                <button onclick="resetAudioSettings()" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium">Reset</button>
+            </div>
+
+            <!-- 1. INTERFACE HT ANALOG (FTDI FT232 USB-SERIAL RTS) -->
+            <div class="bg-chassis border border-amber-500/30 rounded-xl p-3 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                        <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+                        </svg>
+                        <span class="text-xs font-bold text-amber-300">Interface FTDI 232 (RTS PTT)</span>
+                    </div>
+                    <span id="ftdi-status-badge" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-gray-800 text-gray-400 border border-gray-700">TERPUTUS</span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <button id="btn-ftdi-connect" onclick="toggleFtdiConnection()" class="flex-1 py-1.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs transition shadow-sm">
+                        Hubungkan FTDI 232 (USB)
+                    </button>
+                    <button id="btn-ftdi-test" onclick="testFtdiRtsPulse()" disabled class="py-1.5 px-2.5 rounded-lg bg-panel border border-gray-700 text-gray-400 disabled:opacity-40 hover:text-white text-[11px] font-mono transition" title="Uji aktivasi pin RTS selama 1 detik">
+                        Tes RTS
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-0.5">
+                    <div>
+                        <label class="block text-[10px] text-gray-400 mb-1">Mode Trigger RTS PTT</label>
+                        <select id="ftdi-trigger-mode" onchange="updateFtdiConfig()" class="w-full bg-panel border border-gray-700 rounded-lg px-2 py-1 text-[11px] text-gray-200 focus:outline-none focus:border-amber-400">
+                            <option value="gateway">Gateway RX (Suara Masuk &rarr; HT)</option>
+                            <option value="tx">Lokal TX (PTT Web &rarr; HT)</option>
+                            <option value="both">Dual (RX &amp; TX Aktif)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-[10px] text-gray-400 mb-1">Polaritas Pin RTS</label>
+                        <select id="ftdi-rts-polarity" onchange="updateFtdiConfig()" class="w-full bg-panel border border-gray-700 rounded-lg px-2 py-1 text-[11px] text-gray-200 focus:outline-none focus:border-amber-400">
+                            <option value="normal">Active High (RTS = ON)</option>
+                            <option value="inverted">Active Low (RTS = OFF/0V)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-1 border-t border-gray-800/80">
+                    <div>
+                        <span class="text-[11px] text-gray-300 font-medium block">Auto-TX dari COS/SQL HT (Pin CTS)</span>
+                        <span id="ftdi-pin-monitor" class="text-[10px] font-mono text-gray-500">PIN: RTS=IDLE | CTS=IDLE</span>
+                    </div>
+                    <input type="checkbox" id="opt-ftdi-cos" onchange="updateFtdiConfig()" class="w-4 h-4 accent-amber-500 rounded cursor-pointer">
+                </div>
+            </div>
+
+            <!-- 2. Pemilihan Perangkat Input -->
+            <div class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                    <label class="text-xs font-semibold text-gray-300">Input Audio (Mic / Audio Out HT)</label>
+                    <button onclick="refreshAudioDevices()" class="text-[10px] text-sky-400 hover:underline">Refresh Device</button>
+                </div>
+                <select id="audio-input-select" onchange="changeAudioDevice()" class="w-full bg-panel border border-gray-700 rounded-lg px-2.5 py-2 text-xs text-gray-200 focus:outline-none focus:border-sky-500">
+                    <option value="default">Mikrofon / Soundcard Default Sistem</option>
+                </select>
+                <div class="flex items-center justify-between pt-1">
+                    <span class="text-[11px] text-gray-400">Monitor Suara Sendiri (Sidetone)</span>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="opt-sidetone" onchange="updateAudioParams()" class="sr-only peer">
+                        <div class="w-8 h-4 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-sky-500"></div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- 2B. Mode Codec & Optimasi Jaringan Lambat (3G / EDGE) -->
+            <div class="bg-chassis border border-sky-500/30 rounded-xl p-3 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-sky-300">Codec Sinyal (Anti-Putus 3G/EDGE)</span>
+                    <span id="net-codec-telemetry" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">3G &bull; 32 kbps</span>
+                </div>
+
+                <div class="grid grid-cols-3 gap-1.5">
+                    <button type="button" id="codec-edge" onclick="setCodecMode('edge')" class="codec-btn py-1.5 px-1.5 rounded-lg border border-gray-700 bg-panel text-gray-400 hover:text-gray-200 text-[10px] font-semibold text-center transition">
+                        EDGE<br><span class="font-mono text-[9px] opacity-80">24 kbps</span>
+                    </button>
+                    <button type="button" id="codec-3g" onclick="setCodecMode('3g')" class="codec-btn py-1.5 px-1.5 rounded-lg border border-sky-500 bg-sky-500/15 text-sky-300 text-[10px] font-semibold text-center transition">
+                        3G Stabil<br><span class="font-mono text-[9px] opacity-80">32 kbps</span>
+                    </button>
+                    <button type="button" id="codec-hd" onclick="setCodecMode('hd')" class="codec-btn py-1.5 px-1.5 rounded-lg border border-gray-700 bg-panel text-gray-400 hover:text-gray-200 text-[10px] font-semibold text-center transition">
+                        4G / HD<br><span class="font-mono text-[9px] opacity-80">64 kbps</span>
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between pt-1 border-t border-gray-800/80">
+                    <div>
+                        <span class="text-[11px] text-gray-300 font-medium block">Auto-Adaptif Sinyal Lemah</span>
+                        <span id="jitter-telemetry-label" class="text-[10px] font-mono text-gray-500">Jitter Jaringan: 0 ms | Buffer: 260 ms</span>
+                    </div>
+                    <input type="checkbox" id="opt-auto-adaptive" checked onchange="updateAudioParams()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </div>
+            </div>
+
+            <!-- 3. Kontrol Level Gain, Volume & Squelch -->
+            <div class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-3">
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-gray-300 font-medium">Mic / Line-In Gain</span>
+                        <span id="val-mic-gain" class="font-mono text-sky-400 font-semibold">120%</span>
+                    </div>
+                    <input type="range" id="slider-mic-gain" min="0" max="250" value="120" oninput="updateAudioParams()" class="w-full">
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-gray-300 font-medium">Volume RX Out (Ke HT / Speaker)</span>
+                        <span id="val-rx-vol" class="font-mono text-emerald-400 font-semibold">85%</span>
+                    </div>
+                    <input type="range" id="slider-rx-vol" min="0" max="150" value="85" oninput="updateAudioParams()" class="w-full">
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-gray-300 font-medium">Squelch / Noise Gate (VOX)</span>
+                        <span id="val-squelch" class="font-mono text-amber-400 font-semibold">-52 dB</span>
+                    </div>
+                    <input type="range" id="slider-squelch" min="-70" max="-15" value="-52" oninput="updateAudioParams()" class="w-full">
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-1">
+                        <span class="text-gray-300 font-medium">Jitter Buffer RX (Anti-Putus)</span>
+                        <span id="val-jitter-buf" class="font-mono text-sky-400 font-semibold">260 ms</span>
+                    </div>
+                    <input type="range" id="slider-jitter-buf" min="120" max="650" step="20" value="260" oninput="updateAudioParams()" class="w-full">
+                </div>
+            </div>
+
+            <!-- 4. TX Audio Compressor & Limiter -->
+            <div class="bg-chassis border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span class="text-xs font-bold text-emerald-300">TX Audio Compressor</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="comp-gr-badge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-900 text-amber-300 border border-gray-700">GR: 0.0 dB</span>
+                        <input type="checkbox" id="opt-tx-compressor" checked onchange="updateAudioParams()" class="w-4 h-4 accent-emerald-500 rounded cursor-pointer" title="Aktifkan/Nonaktifkan Kompresor TX">
+                    </div>
+                </div>
+
+                <!-- Bar Visual Gain Reduction (GR) -->
+                <div class="w-full h-1.5 bg-gray-900 rounded-full overflow-hidden border border-gray-800">
+                    <div id="comp-gr-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-red-500 transition-all duration-75" style="width: 0%;"></div>
+                </div>
+
+                <!-- Preset Kompresor -->
+                <div class="flex items-center justify-between gap-2">
+                    <label class="text-[11px] text-gray-400 shrink-0">Profil Kompresi</label>
+                    <select id="select-comp-preset" onchange="applyCompressorPreset(this.value)" class="flex-1 bg-panel border border-gray-700 rounded-lg px-2 py-1 text-[11px] text-gray-200 focus:outline-none focus:border-emerald-400">
+                        <option value="max_punch">Maksimal / HT Punch (Tegas &amp; Padat)</option>
+                        <option value="voice_pro">Vokal Jelas / Standar</option>
+                        <option value="soft_agc">Lembut / Natural AGC</option>
+                        <option value="custom">Kustom Manual</option>
+                    </select>
+                </div>
+
+                <!-- Parameter Detail Kompresor -->
+                <div class="grid grid-cols-1 gap-2 pt-0.5">
+                    <div>
+                        <div class="flex justify-between text-[11px] mb-0.5">
+                            <span class="text-gray-400">Threshold (Ambang Kompresi)</span>
+                            <span id="val-comp-threshold" class="font-mono text-emerald-400 font-semibold">-30 dB</span>
+                        </div>
+                        <input type="range" id="slider-comp-threshold" min="-45" max="-6" step="1" value="-30" oninput="onManualCompressorChange()" class="w-full">
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <div class="flex justify-between text-[11px] mb-0.5">
+                                <span class="text-gray-400">Ratio</span>
+                                <span id="val-comp-ratio" class="font-mono text-emerald-400 font-semibold">8:1</span>
+                            </div>
+                            <input type="range" id="slider-comp-ratio" min="1" max="20" step="1" value="8" oninput="onManualCompressorChange()" class="w-full">
+                        </div>
+                        <div>
+                            <div class="flex justify-between text-[11px] mb-0.5">
+                                <span class="text-gray-400">Makeup Boost</span>
+                                <span id="val-comp-makeup" class="font-mono text-amber-400 font-semibold">+4.5 dB</span>
+                            </div>
+                            <input type="range" id="slider-comp-makeup" min="0" max="12" step="0.5" value="4.5" oninput="onManualCompressorChange()" class="w-full">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 5. Sakelar Fitur Pemrosesan Suara & Radio -->
+            <div class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-2 text-xs">
+                <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-gray-200 font-medium">Roger Beep (Nada Akhir TX)</span>
+                        <input type="checkbox" id="opt-roger-beep" checked onchange="updateAudioParams()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <select id="select-roger-tone" onchange="updateAudioParams()" class="flex-1 bg-panel border border-gray-700 rounded-lg px-2 py-1 text-[11px] font-mono text-gray-200 focus:outline-none focus:border-sky-500">
+                            <option value="motorola_talkabout">Motorola Talkabout (Chirp)</option>
+                            <option value="motorola_mdc">Motorola GP/MDC (Double Beep)</option>
+                            <option value="kenwood">Kenwood KPG (3-Nada)</option>
+                            <option value="nextel">Nextel / iDEN Chirp</option>
+                            <option value="nasa_quindar">NASA Apollo (Quindar 2525Hz)</option>
+                            <option value="dual">Dual Tone (1100 / 1650 Hz)</option>
+                            <option value="1200">Standar Single (1200 Hz)</option>
+                            <option value="1600">High Single (1600 Hz)</option>
+                        </select>
+                        <button type="button" onclick="previewRogerBeep()" class="px-2.5 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/40 text-sky-300 border border-sky-500/40 text-[11px] font-semibold shrink-0 transition" title="Dengarkan contoh nada Roger Beep">
+                            Tes
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-1.5 border-t border-gray-800/70">
+                    <span class="text-gray-200 font-medium">Efek Desis Squelch Radio</span>
+                    <input type="checkbox" id="opt-squelch-fx" checked onchange="updateAudioParams()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </div>
+
+                <div class="flex items-center justify-between pt-1.5 border-t border-gray-800/70">
+                    <span class="text-gray-200 font-medium">Peredam Bising (Noise Suppression)</span>
+                    <input type="checkbox" id="opt-noise-suppression" checked onchange="reapplyMicConstraints()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </div>
+
+                <div class="flex items-center justify-between pt-1.5 border-t border-gray-800/70">
+                    <span class="text-gray-200 font-medium">Echo Cancellation</span>
+                    <input type="checkbox" id="opt-echo-cancel" checked onchange="reapplyMicConstraints()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </div>
+
+                <div class="flex items-center justify-between pt-1.5 border-t border-gray-800/70">
+                    <div>
+                        <span class="text-gray-200 font-medium block">Mode VOX (Otomatis TX Saat Suara Masuk)</span>
+                        <span class="text-[10px] text-gray-500">Berguna untuk audio masuk dari HT tanpa COS</span>
+                    </div>
+                    <input type="checkbox" id="opt-vox" onchange="updateAudioParams()" class="w-4 h-4 accent-sky-500 rounded cursor-pointer">
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modal Pengaturan Konsol Administrator & Otorisasi -->
+    <div id="admin-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="bg-panel border border-gray-700 rounded-2xl max-w-md w-full p-5 shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                    Pengaturan Konsol Administrator
+                </h3>
+                <button onclick="toggleAdminModal()" class="text-gray-400 hover:text-white text-base font-bold px-2 py-0.5 rounded">&times;</button>
+            </div>
+
+            <!-- Tampilan Login Admin (Jika sedang dalam Mode Client) -->
+            <div id="admin-login-view">
+                <p class="text-xs text-gray-400 mb-3">Masukkan PIN Administrator untuk membuka akses pembuatan, pengeditan, dan sinkronisasi room server.</p>
+                <form onsubmit="verifyAdminPin(event)" class="flex flex-col gap-3">
+                    <div>
+                        <label class="block text-[11px] text-gray-400 mb-1">PIN Administrator</label>
+                        <input type="password" id="admin-pin-input" placeholder="Masukkan PIN (Default: 1234)" class="w-full bg-chassis border border-gray-700 rounded-xl px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-amber-400">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="submit" class="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs transition">
+                            Masuk Konsol Admin
+                        </button>
+                        <button type="button" onclick="quickDemoAdmin()" class="py-2 px-3 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 text-xs font-medium transition">
+                            Isi PIN Default
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Tampilan Aktif Konsol Administrator -->
+            <div id="admin-active-view" class="hidden flex-col gap-3">
+                <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed">
+                    <strong>Konsol Administrator Aktif.</strong> Setiap room yang Anda buat atau ubah otomatis terpublikasi ke server <span id="modal-server-name" class="font-mono font-bold text-white"></span> dan dapat diakses oleh seluruh client.
+                </div>
+
+                <!-- Distribusi Tautan -->
+                <div class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-2">
+                    <span class="text-[11px] font-bold text-gray-300">Tautan Akses Cepat</span>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="copyClientInviteLink()" class="py-2 px-2.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition">
+                            Salin Link Client
+                        </button>
+                        <button type="button" onclick="copyAdminInviteLink()" class="py-2 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-semibold transition">
+                            Salin Link Admin
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Ubah PIN Admin -->
+                <form onsubmit="handleChangeAdminPin(event)" class="bg-chassis border border-gray-800 rounded-xl p-3 flex flex-col gap-2">
+                    <label class="text-[11px] font-bold text-gray-300">Ubah PIN Keamanan Admin</label>
+                    <div class="flex items-center gap-2">
+                        <input type="text" id="new-admin-pin-input" maxlength="12" placeholder="PIN baru (min. 4 digit)" class="flex-1 bg-panel border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-amber-400">
+                        <button type="submit" class="px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-amber-300 text-xs font-semibold transition">
+                            Simpan PIN
+                        </button>
+                    </div>
+                </form>
+
+                <button onclick="logoutAdmin()" class="w-full py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-300 border border-gray-700 font-semibold text-xs transition">
+                    Beralih ke Tampilan Client Terminal
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. DATA & STATE KONSOL ADMINISTRATOR RGR
+        // ==========================================
+        const DEFAULT_ADMIN_PIN = '1234';
+        const STORAGE_KEYS = {
+            ROOMS: 'rgr_ptt_rooms_v3',
+            ROOMS_UPDATED: 'rgr_ptt_rooms_updated_v3',
+            CALLER_ID: 'rgr_ptt_caller_id_v3',
+            NETWORK_CODE: 'rgr_ptt_net_code_v3',
+            ACTIVE_ROOM: 'rgr_ptt_active_room_v3',
+            ADMIN_PIN: 'rgr_ptt_admin_pin_v3'
+        };
+
+        const DEFAULT_ROOMS = [
+            {
+                id: 'lobby-utama',
+                name: 'LOBBY UTAMA',
+                freq: '156.450 Khz',
+                tag: 'UMUM',
+                access: 'OPEN',
+                desc: 'Saluran utama komunikasi RGR Community & HT Gateway',
+                system: true
+            }
+        ];
+
+        const CODEC_CONFIGS = {
+            edge: { id: 1, label: 'EDGE • 24 kbps', sampleRate: 6000, type: 'adpcm', batchSamples: 1440 },
+            '3g': { id: 2, label: '3G • 32 kbps', sampleRate: 8000, type: 'adpcm', batchSamples: 1920 },
+            hd:   { id: 3, label: '4G/HD • 64 kbps', sampleRate: 8000, type: 'ulaw', batchSamples: 1600 }
+        };
+
+        const BROKER_ENDPOINTS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
+
+        const myClientUid = 'u_' + Math.random().toString(36).substring(2, 10);
+        const textEncoder = new TextEncoder();
+        const textDecoder = new TextDecoder();
+
+        const state = {
+            rooms: [],
+            roomsUpdatedAt: 0,
+            activeRoomId: 'lobby-utama',
+            pendingUrlRoomId: null,
+            networkCode: 'RGR-COMMUNITY-01',
+            callerId: 'ADMIN-PUSAT',
+            isAdmin: true,
+            adminPin: DEFAULT_ADMIN_PIN,
+            pendingDeleteRoomId: null,
+            isTxActive: false,
+            isTxLatched: false,
+            isRxActive: false,
+            audioReady: false,
+            micAvailable: false,
+            codecMode: '3g',
+            autoAdaptiveNet: true,
+            settings: {
+                micGain: 1.2,
+                rxVolume: 0.85,
+                squelchDb: -52,
+                jitterBufferMs: 260,
+                txCompressor: true,
+                compPreset: 'max_punch',
+                compThreshold: -30,
+                compRatio: 8,
+                compMakeupDb: 4.5,
+                rogerBeep: true,
+                rogerTone: 'motorola_talkabout',
+                squelchFx: true,
+                noiseSuppression: true,
+                echoCancellation: true,
+                voxEnabled: false,
+                sidetone: false
+            },
+            ftdi: {
+                connected: false,
+                port: null,
+                rtsActive: false,
+                ctsActive: false,
+                triggerMode: 'gateway',
+                polarity: 'normal',
+                cosAutoPtt: false,
+                pollTimer: null,
+                cosTriggeredTx: false
+            },
+            onlinePeers: {},
+            rxTimerInterval: null,
+            rxStartTime: 0,
+            simRxInterval: null,
+            simRxTimeout: null
+        };
+
+        // Web Audio Nodes & Streaming State
+        let audioCtx = null;
+        let micStream = null;
+        let micSource = null;
+        let micGainNode = null;
+        let txFilterHigh = null;
+        let txFilterLow = null;
+        let txCompressor = null;
+        let txMakeupGain = null;
+        let txLimiter = null;
+        let txAnalyser = null;
+        let sidetoneGain = null;
+        let rxAnalyser = null;
+        let rxMasterGain = null;
+        let pcmProcessor = null;
+
+        let txAccumChunks = [];
+        let txAccumLength = 0;
+        let txSeqNumber = 0;
+        let voxHoldTimer = null;
+
+        // RX Jitter Buffer & Telemetry
+        let rxNextPlayTime = 0;
+        let rxEndDelayTimeout = null;
+        let lastPacketArrivalMs = 0;
+        let estimatedJitterMs = 0;
+        let rxSimulatedLevel = 0;
+
+        // Networking (MQTT + BroadcastChannel)
+        let mqttClient = null;
+        let mqttConnected = false;
+        let brokerIndex = 0;
+        let radioChannel = null;
+        let presenceInterval = null;
+        let peerCleanupInterval = null;
+
+        // ==========================================
+        // 2. INISIALISASI HALAMAN & UI
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', () => {
+            buildLedBars();
+            loadPersistedState();
+            applyRoleUiState();
+            renderRooms();
+            renderConnectedClients();
+            updateActiveRoomDisplay();
+            setupPttControls();
+            setupAudioUnlockOnGesture();
+            setupLocalBroadcastChannel();
+            connectMqttNetwork();
+            startMeterAnimationLoop();
+            updateCodecTelemetryUi();
+
+            peerCleanupInterval = setInterval(() => {
+                renderRooms();
+                renderConnectedClients();
+                updateServerTelemetryBadge();
+            }, 5000);
+
+            if (navigator.serial) {
+                navigator.serial.addEventListener('disconnect', (ev) => {
+                    if (state.ftdi.port && ev.target === state.ftdi.port) {
+                        handleFtdiDisconnected('Kabel USB FTDI 232 terlepas.');
+                    }
+                });
+            }
+        });
+
+        function setupAudioUnlockOnGesture() {
+            const unlock = () => {
+                if (!audioCtx) {
+                    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                    if (AudioContextClass) {
+                        audioCtx = new AudioContextClass();
+                    }
+                }
+                if (audioCtx && !rxMasterGain) {
+                    rxMasterGain = audioCtx.createGain();
+                    rxMasterGain.gain.value = state.settings.rxVolume;
+                    rxAnalyser = audioCtx.createAnalyser();
+                    rxAnalyser.fftSize = 256;
+                    rxAnalyser.smoothingTimeConstant = 0.45;
+                    rxMasterGain.connect(rxAnalyser);
+                    rxAnalyser.connect(audioCtx.destination);
+                }
+                if (audioCtx && audioCtx.state === 'suspended') {
+                    audioCtx.resume().catch(() => {});
+                }
+            };
+            window.addEventListener('pointerdown', unlock, { passive: true });
+            window.addEventListener('keydown', unlock, { passive: true });
+        }
+
+        function buildLedBars() {
+            const bars = [
+                { id: 'tx-led-bar', prefix: 'tx' },
+                { id: 'rx-led-bar', prefix: 'rx' }
+            ];
+            bars.forEach(({ id, prefix }) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.innerHTML = '';
+                for (let i = 0; i < 16; i++) {
+                    const seg = document.createElement('div');
+                    seg.id = `${prefix}-seg-${i}`;
+                    seg.className = 'h-full rounded-[2px] bg-gray-800/70 transition-all duration-75';
+                    el.appendChild(seg);
+                }
+            });
+        }
+
+        function loadPersistedState() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlGroup = urlParams.get('group');
+            const urlRoom = urlParams.get('room');
+            const urlRole = (urlParams.get('role') || '').toLowerCase();
+
+            // Jika tautan memiliki ?role=client, buka sebagai Client Terminal; jika tidak, buka sebagai Konsol Administrator
+            state.isAdmin = urlRole !== 'client';
+            state.adminPin = localStorage.getItem(STORAGE_KEYS.ADMIN_PIN) || DEFAULT_ADMIN_PIN;
+
+            const savedNet = urlGroup || localStorage.getItem(STORAGE_KEYS.NETWORK_CODE) || 'RGR-COMMUNITY-01';
+            state.networkCode = sanitizeNetworkCode(savedNet);
+            document.getElementById('network-code-input').value = state.networkCode;
+
+            const savedCaller = localStorage.getItem(STORAGE_KEYS.CALLER_ID);
+            if (savedCaller) {
+                state.callerId = savedCaller;
+            } else if (state.isAdmin) {
+                state.callerId = 'ADMIN-PUSAT';
+            } else {
+                const randNum = String(Math.floor(10 + Math.random() * 89));
+                state.callerId = `RGR-${randNum} (CLIENT)`;
+            }
+            document.getElementById('my-caller-id').value = state.callerId;
+
+            try {
+                const rawRooms = localStorage.getItem(STORAGE_KEYS.ROOMS);
+                const parsed = rawRooms ? JSON.parse(rawRooms) : null;
+                state.rooms = (Array.isArray(parsed) && parsed.length > 0) ? parsed : JSON.parse(JSON.stringify(DEFAULT_ROOMS));
+                state.roomsUpdatedAt = parseInt(localStorage.getItem(STORAGE_KEYS.ROOMS_UPDATED) || '0', 10) || Date.now();
+            } catch (e) {
+                state.rooms = JSON.parse(JSON.stringify(DEFAULT_ROOMS));
+                state.roomsUpdatedAt = Date.now();
+            }
+
+            const targetRoom = urlRoom || localStorage.getItem(STORAGE_KEYS.ACTIVE_ROOM);
+            if (targetRoom) {
+                if (state.rooms.some(r => r.id === targetRoom)) {
+                    state.activeRoomId = targetRoom;
+                } else {
+                    state.activeRoomId = state.rooms[0].id;
+                    state.pendingUrlRoomId = targetRoom;
+                }
+            } else {
+                state.activeRoomId = state.rooms[0].id;
+            }
+        }
+
+        function saveRoomsToStorage() {
+            try {
+                localStorage.setItem(STORAGE_KEYS.ROOMS, JSON.stringify(state.rooms));
+                localStorage.setItem(STORAGE_KEYS.ROOMS_UPDATED, String(state.roomsUpdatedAt));
+            } catch (e) {}
+        }
+
+        function saveCallerId() {
+            const input = document.getElementById('my-caller-id');
+            const val = (input.value || '').trim().toUpperCase();
+            state.callerId = val || (state.isAdmin ? 'ADMIN-PUSAT' : 'RGR-CLIENT');
+            input.value = state.callerId;
+            localStorage.setItem(STORAGE_KEYS.CALLER_ID, state.callerId);
+            publishPresence();
+            renderConnectedClients();
+            showToast(`Caller ID diubah menjadi ${state.callerId}`, 'info');
+        }
+
+        function sanitizeNetworkCode(code) {
+            const cleaned = (code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            return cleaned || 'RGR-COMMUNITY-01';
+        }
+
+        function switchMobileTab(tab) {
+            const panels = {
+                console: document.getElementById('panel-console'),
+                rooms: document.getElementById('panel-rooms'),
+                audio: document.getElementById('panel-audio')
+            };
+            const tabs = {
+                console: document.getElementById('mob-tab-console'),
+                rooms: document.getElementById('mob-tab-rooms'),
+                audio: document.getElementById('mob-tab-audio')
+            };
+
+            Object.keys(panels).forEach(key => {
+                if (!panels[key]) return;
+                if (key === tab) {
+                    panels[key].classList.remove('hidden');
+                    panels[key].classList.add('flex');
+                } else {
+                    panels[key].classList.add('hidden');
+                    panels[key].classList.remove('flex');
+                }
+            });
+
+            Object.keys(tabs).forEach(key => {
+                if (!tabs[key]) return;
+                if (key === tab) {
+                    tabs[key].className = 'py-2.5 text-center border-b-2 border-sky-500 text-sky-400 bg-panel/50';
+                } else {
+                    tabs[key].className = 'py-2.5 text-center border-b-2 border-transparent text-gray-400 hover:text-gray-200';
+                }
+            });
+        }
+
+        function switchLeftSubTab(tab) {
+            const subRooms = document.getElementById('subpanel-rooms');
+            const subClients = document.getElementById('subpanel-clients');
+            const btnRooms = document.getElementById('subtab-btn-rooms');
+            const btnClients = document.getElementById('subtab-btn-clients');
+
+            if (tab === 'rooms') {
+                subRooms.classList.remove('hidden');
+                subRooms.classList.add('flex');
+                subClients.classList.add('hidden');
+                subClients.classList.remove('flex');
+                btnRooms.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition';
+                btnClients.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-chassis text-gray-400 hover:text-gray-200 border border-gray-800 transition';
+            } else {
+                subRooms.classList.add('hidden');
+                subRooms.classList.remove('flex');
+                subClients.classList.remove('hidden');
+                subClients.classList.add('flex');
+                btnClients.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition';
+                btnRooms.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold bg-chassis text-gray-400 hover:text-gray-200 border border-gray-800 transition';
+                renderConnectedClients();
+            }
+        }
+
+        // ==========================================
+        // 3. KONSOL ADMINISTRATOR & MANAJEMEN ROOM
+        // ==========================================
+        function getActivePeersList() {
+            const now = Date.now();
+            const list = [{
+                uid: myClientUid,
+                callerId: state.callerId,
+                roomId: state.activeRoomId,
+                isAdmin: state.isAdmin,
+                status: state.isTxActive ? 'TX' : (state.isRxActive ? 'RX' : 'STANDBY'),
+                isSelf: true
+            }];
+
+            Object.entries(state.onlinePeers).forEach(([uid, info]) => {
+                if (uid !== myClientUid && (now - info.lastSeen < 35000)) {
+                    list.push({
+                        uid,
+                        callerId: info.callerId || 'CLIENT-UNIT',
+                        roomId: info.roomId || 'lobby-utama',
+                        isAdmin: !!info.isAdmin,
+                        status: info.status || 'STANDBY',
+                        isSelf: false
+                    });
+                }
+            });
+            return list;
+        }
+
+        function getRoomMembers(roomId) {
+            return getActivePeersList().filter(p => p.roomId === roomId);
+        }
+
+        function updateServerTelemetryBadge() {
+            const totalRooms = state.rooms.length;
+            const totalOnline = getActivePeersList().length;
+            const badge = document.getElementById('server-telemetry-badge');
+            if (badge) {
+                badge.textContent = `${totalRooms} ROOM • ${totalOnline} ONLINE`;
+            }
+            const clientBadge = document.getElementById('client-count-badge');
+            if (clientBadge) {
+                clientBadge.textContent = totalOnline;
+            }
+        }
+
+        function renderRooms() {
+            const listEl = document.getElementById('room-list');
+            const query = (document.getElementById('room-search').value || '').toLowerCase().trim();
+            if (!listEl) return;
+
+            const filtered = state.rooms.filter(r =>
+                r.name.toLowerCase().includes(query) ||
+                (r.freq || '').toLowerCase().includes(query) ||
+                (r.desc || '').toLowerCase().includes(query) ||
+                (r.tag || '').toLowerCase().includes(query)
+            );
+
+            document.getElementById('room-count-badge').textContent = state.rooms.length;
+            const mobCount = document.getElementById('mob-room-count');
+            if (mobCount) mobCount.textContent = state.rooms.length;
+            updateServerTelemetryBadge();
+
+            listEl.innerHTML = '';
+
+            if (filtered.length === 0) {
+                listEl.innerHTML = `<div class="text-center py-6 text-xs text-gray-500">Tidak ada room yang cocok dengan pencarian.</div>`;
+                return;
+            }
+
+            filtered.forEach(room => {
+                const isActive = room.id === state.activeRoomId;
+                const members = getRoomMembers(room.id);
+                const userCount = members.length;
+                const isConfirmingDelete = state.pendingDeleteRoomId === room.id;
+
+                const tagColors = {
+                    UMUM: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+                    TAKTIS: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+                    GATEWAY: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+                    PRIVAT: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+                    DARURAT: 'bg-red-500/15 text-red-400 border-red-500/30'
+                };
+                const badgeClass = tagColors[room.tag] || tagColors.UMUM;
+                const isMonitorOnly = room.access === 'MONITOR';
+
+                const card = document.createElement('div');
+                card.onclick = () => selectRoom(room.id);
+                card.className = `group relative rounded-xl p-3 border cursor-pointer transition-all ${
+                    isActive
+                        ? 'bg-sky-950/45 border-sky-500/75 shadow-md shadow-sky-500/10'
+                        : 'bg-chassis hover:bg-gray-900/90 border-gray-800 hover:border-gray-700'
+                }`;
+
+                const canDelete = state.isAdmin && state.rooms.length > 1;
+
+                card.innerHTML = `
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5 mb-1">
+                                <span class="w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-sky-400 animate-pulse' : 'bg-gray-600'}"></span>
+                                <span class="text-xs font-bold text-white truncate">${escapeHtml(room.name)}</span>
+                            </div>
+                            <div class="flex items-center gap-1.5 text-[10px] font-mono flex-wrap">
+                                <span class="text-sky-400">${escapeHtml(room.freq || '156.450 Khz')}</span>
+                                <span class="px-1.5 py-0.2 rounded border ${badgeClass}">${escapeHtml(room.tag || 'UMUM')}</span>
+                                ${isMonitorOnly ? `<span class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">MONITOR</span>` : ''}
+                            </div>
+                            ${room.desc ? `<p class="text-[11px] text-gray-400 mt-1 truncate">${escapeHtml(room.desc)}</p>` : ''}
+                        </div>
+                        <div class="flex flex-col items-end gap-1.5 shrink-0">
+                            <span class="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>${userCount} Online
+                            </span>
+                            ${state.isAdmin ? `
+                                <div class="flex items-center gap-1">
+                                    <button type="button" onclick="startEditRoom(event, '${room.id}')" class="px-2 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-[10px] font-semibold transition">
+                                        Edit
+                                    </button>
+                                    ${canDelete ? (
+                                        isConfirmingDelete
+                                            ? `<button type="button" onclick="confirmDeleteRoom(event, '${room.id}')" class="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold transition animate-pulse">Yakin?</button>`
+                                            : `<button type="button" onclick="requestDeleteRoom(event, '${room.id}')" class="px-2 py-0.5 rounded bg-red-500/15 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/35 text-[10px] font-semibold transition">Hapus</button>`
+                                    ) : ''}
+                                </div>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+                listEl.appendChild(card);
+            });
+        }
+
+        function renderConnectedClients() {
+            const container = document.getElementById('connected-clients-list');
+            if (!container) return;
+
+            const peers = getActivePeersList();
+            container.innerHTML = '';
+
+            peers.forEach(peer => {
+                const roomObj = state.rooms.find(r => r.id === peer.roomId);
+                const roomName = roomObj ? roomObj.name : peer.roomId;
+                const isSameRoom = peer.roomId === state.activeRoomId;
+
+                const statusBadge = peer.status === 'TX'
+                    ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse">ON AIR</span>`
+                    : `<span class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">ONLINE</span>`;
+
+                const row = document.createElement('div');
+                row.className = 'bg-chassis border border-gray-800 rounded-xl p-2.5 flex items-center justify-between gap-2';
+                row.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-xs font-mono font-bold text-white truncate">${escapeHtml(peer.callerId)}</span>
+                            ${peer.isSelf ? `<span class="text-[9px] px-1 rounded bg-sky-500/20 text-sky-300 font-mono">ANDA</span>` : ''}
+                            ${peer.isAdmin ? `<span class="text-[9px] px-1 rounded bg-amber-500/20 text-amber-300 font-mono">ADMIN</span>` : ''}
+                        </div>
+                        <div class="text-[11px] text-gray-400 truncate mt-0.5">
+                            Room: <span class="text-sky-400 font-medium">${escapeHtml(roomName)}</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        ${statusBadge}
+                        ${(state.isAdmin && !peer.isSelf && !isSameRoom) ? `
+                            <button type="button" onclick="pullClientToMyRoom('${peer.uid}')" class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 border border-amber-500/40 text-[10px] font-semibold transition" title="Pindahkan client ini ke room aktif Anda">
+                                Tarik
+                            </button>
+                        ` : ''}
+                    </div>
+                `;
+                container.appendChild(row);
+            });
+        }
+
+        function pullClientToMyRoom(targetUid) {
+            if (!state.isAdmin) return;
+            const room = state.rooms.find(r => r.id === state.activeRoomId);
+            if (!room) return;
+
+            const payload = {
+                type: 'ADMIN_MOVE_CLIENT',
+                uid: myClientUid,
+                targetUid,
+                targetRoomId: room.id,
+                targetRoomName: room.name,
+                adminCallerId: state.callerId
+            };
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/admin_cmd`, payload);
+            if (radioChannel) radioChannel.postMessage(payload);
+            showToast(`Perintah pindah ke "${room.name}" dikirim ke client.`, 'success');
+        }
+
+        function selectRoom(roomId) {
+            if (state.isTxActive) stopTx();
+            const room = state.rooms.find(r => r.id === roomId);
+            if (!room) return;
+
+            const prevRoomId = state.activeRoomId;
+            state.activeRoomId = room.id;
+            state.pendingDeleteRoomId = null;
+            localStorage.setItem(STORAGE_KEYS.ACTIVE_ROOM, room.id);
+
+            if (mqttClient && mqttConnected && prevRoomId !== room.id) {
+                mqttClient.unsubscribe(`rgrcommunity/v2/${state.networkCode}/signal/${prevRoomId}`);
+                mqttClient.unsubscribe(`rgrcommunity/v2/${state.networkCode}/audio/${prevRoomId}`);
+                mqttClient.subscribe(`rgrcommunity/v2/${state.networkCode}/signal/${room.id}`);
+                mqttClient.subscribe(`rgrcommunity/v2/${state.networkCode}/audio/${room.id}`);
+            }
+
+            updateActiveRoomDisplay();
+            renderRooms();
+            renderConnectedClients();
+            publishPresence();
+            addCommsLog('SISTEM', `Masuk ke saluran ${room.name} (${room.freq})`, 'sys');
+
+            if (window.innerWidth < 1024) {
+                switchMobileTab('console');
+            }
+        }
+
+        function updateActiveRoomDisplay() {
+            const room = state.rooms.find(r => r.id === state.activeRoomId) || state.rooms[0];
+            if (!room) return;
+            document.getElementById('display-room-name').textContent = room.name;
+            document.getElementById('display-room-freq').textContent = room.freq || '156.450 Khz';
+            document.getElementById('display-room-tag').textContent = room.tag || 'UMUM';
+
+            const accessPill = document.getElementById('display-room-access');
+            if (accessPill) {
+                if (room.access === 'MONITOR') {
+                    accessPill.textContent = 'MONITOR ONLY';
+                    accessPill.className = 'px-1.5 py-0.5 rounded text-[9px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                } else {
+                    accessPill.textContent = '2 ARAH';
+                    accessPill.className = 'px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+                }
+            }
+        }
+
+        function applyRoleUiState() {
+            const active = state.isAdmin;
+            const roleBadge = document.getElementById('role-mode-badge');
+            const brandIcon = document.getElementById('brand-icon-box');
+            const subtitle = document.getElementById('header-subtitle');
+            const statusLabel = document.getElementById('admin-status-label');
+            const lockBadge = document.getElementById('admin-lock-badge');
+            const lockedNotice = document.getElementById('admin-locked-notice');
+            const addForm = document.getElementById('admin-add-room-form');
+            const broadcastForm = document.getElementById('admin-broadcast-form');
+            const resetRoomsBtn = document.getElementById('btn-reset-rooms');
+
+            if (active) {
+                roleBadge.textContent = 'KONSOL ADMIN';
+                roleBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                brandIcon.className = 'w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0';
+                subtitle.textContent = 'Konsol Administrator Server • Manajemen Room Terpusat & PTT 2 Arah';
+                statusLabel.textContent = 'Panel Admin';
+                lockBadge.textContent = 'ADMIN AKTIF';
+                lockBadge.className = 'text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                lockedNotice.classList.add('hidden');
+                addForm.classList.remove('hidden');
+                addForm.classList.add('flex');
+                if (broadcastForm) broadcastForm.classList.remove('hidden');
+                if (resetRoomsBtn) resetRoomsBtn.classList.remove('hidden');
+            } else {
+                roleBadge.textContent = 'CLIENT TERMINAL';
+                roleBadge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold bg-sky-500/20 text-sky-300 border border-sky-500/40';
+                brandIcon.className = 'w-9 h-9 rounded-lg bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center shadow-lg shadow-sky-500/20 shrink-0';
+                subtitle.textContent = 'Terminal Client Terhubung ke Server • Komunikasi 2 Arah RGR Community';
+                statusLabel.textContent = 'Login Admin';
+                lockBadge.textContent = 'CLIENT VIEW';
+                lockBadge.className = 'text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30';
+                lockedNotice.classList.remove('hidden');
+                addForm.classList.add('hidden');
+                addForm.classList.remove('flex');
+                if (broadcastForm) broadcastForm.classList.add('hidden');
+                if (resetRoomsBtn) resetRoomsBtn.classList.add('hidden');
+            }
+            renderRooms();
+            renderConnectedClients();
+        }
+
+        function toggleAdminModal() {
+            const modal = document.getElementById('admin-modal');
+            const isHidden = modal.classList.contains('hidden');
+            if (isHidden) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+                const srvLabel = document.getElementById('modal-server-name');
+                if (srvLabel) srvLabel.textContent = state.networkCode;
+
+                if (state.isAdmin) {
+                    document.getElementById('admin-login-view').classList.add('hidden');
+                    document.getElementById('admin-active-view').classList.remove('hidden');
+                    document.getElementById('admin-active-view').classList.add('flex');
+                } else {
+                    document.getElementById('admin-login-view').classList.remove('hidden');
+                    document.getElementById('admin-active-view').classList.add('hidden');
+                    document.getElementById('admin-pin-input').value = '';
+                    setTimeout(() => document.getElementById('admin-pin-input').focus(), 50);
+                }
+            } else {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        function quickDemoAdmin() {
+            document.getElementById('admin-pin-input').value = state.adminPin;
+        }
+
+        function verifyAdminPin(e) {
+            e.preventDefault();
+            const pin = document.getElementById('admin-pin-input').value.trim();
+            if (pin === state.adminPin) {
+                state.isAdmin = true;
+                applyRoleUiState();
+                publishPresence();
+                toggleAdminModal();
+                showToast('Konsol Administrator Aktif.', 'success');
+            } else {
+                showToast(`PIN Admin salah! (Default: ${DEFAULT_ADMIN_PIN})`, 'error');
+            }
+        }
+
+        function handleChangeAdminPin(e) {
+            e.preventDefault();
+            const newPin = document.getElementById('new-admin-pin-input').value.trim();
+            if (newPin.length < 4) {
+                showToast('PIN Admin minimal 4 karakter.', 'error');
+                return;
+            }
+            state.adminPin = newPin;
+            localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, newPin);
+            document.getElementById('new-admin-pin-input').value = '';
+            showToast('PIN Keamanan Admin berhasil diperbarui.', 'success');
+        }
+
+        function logoutAdmin() {
+            state.isAdmin = false;
+            cancelEditRoom();
+            applyRoleUiState();
+            publishPresence();
+            toggleAdminModal();
+            showToast('Beralih ke Tampilan Client Terminal.', 'info');
+        }
+
+        function handleSaveRoom(e) {
+            e.preventDefault();
+            if (!state.isAdmin) return;
+
+            const editId = document.getElementById('edit-room-id').value.trim();
+            const name = document.getElementById('new-room-name').value.trim().toUpperCase();
+            const freq = document.getElementById('new-room-freq').value.trim() || `156.${Math.floor(100 + Math.random() * 899)} Khz`;
+            const tag = document.getElementById('new-room-tag').value;
+            const access = document.getElementById('new-room-access').value;
+            const desc = document.getElementById('new-room-desc').value.trim() || 'Saluran komunikasi server RGR Community';
+
+            if (!name) return;
+
+            if (editId) {
+                const idx = state.rooms.findIndex(r => r.id === editId);
+                if (idx !== -1) {
+                    state.rooms[idx] = {
+                        ...state.rooms[idx],
+                        name,
+                        freq,
+                        tag,
+                        access,
+                        desc
+                    };
+                    state.roomsUpdatedAt = Date.now();
+                    saveRoomsToStorage();
+                    broadcastRoomSync();
+                    updateActiveRoomDisplay();
+                    renderRooms();
+                    cancelEditRoom();
+                    addCommsLog('ADMIN', `Memperbarui room "${name}" (${freq}) untuk semua client`, 'sys');
+                    showToast(`Room "${name}" diperbarui & disinkronkan ke semua client!`, 'success');
+                }
+                return;
+            }
+
+            const newRoom = {
+                id: 'ch-' + Date.now().toString(36),
+                name,
+                freq,
+                tag,
+                access,
+                desc,
+                system: false
+            };
+
+            state.rooms.push(newRoom);
+            state.roomsUpdatedAt = Date.now();
+            saveRoomsToStorage();
+            broadcastRoomSync();
+
+            document.getElementById('new-room-name').value = '';
+            document.getElementById('new-room-freq').value = '';
+            document.getElementById('new-room-desc').value = '';
+
+            selectRoom(newRoom.id);
+            addCommsLog('ADMIN', `Menambahkan room baru "${newRoom.name}" (${newRoom.freq}) ke server`, 'sys');
+            showToast(`Room "${newRoom.name}" dibuat & dapat diakses semua client!`, 'success');
+        }
+
+        function startEditRoom(e, roomId) {
+            e.stopPropagation();
+            if (!state.isAdmin) return;
+            const room = state.rooms.find(r => r.id === roomId);
+            if (!room) return;
+
+            document.getElementById('edit-room-id').value = room.id;
+            document.getElementById('new-room-name').value = room.name;
+            document.getElementById('new-room-freq').value = room.freq || '';
+            document.getElementById('new-room-tag').value = room.tag || 'UMUM';
+            document.getElementById('new-room-access').value = room.access || 'OPEN';
+            document.getElementById('new-room-desc').value = room.desc || '';
+
+            document.getElementById('room-form-title').textContent = `Edit Room: ${room.name}`;
+            document.getElementById('btn-submit-room').textContent = 'Simpan Perubahan';
+            document.getElementById('btn-cancel-edit').classList.remove('hidden');
+        }
+
+        function cancelEditRoom() {
+            document.getElementById('edit-room-id').value = '';
+            document.getElementById('new-room-name').value = '';
+            document.getElementById('new-room-freq').value = '';
+            document.getElementById('new-room-desc').value = '';
+            document.getElementById('room-form-title').innerHTML = `
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                </svg>
+                Tambah Room ke Server
+            `;
+            document.getElementById('btn-submit-room').textContent = '+ Tambah & Terbitkan Room';
+            document.getElementById('btn-cancel-edit').classList.add('hidden');
+        }
+
+        function requestDeleteRoom(e, roomId) {
+            e.stopPropagation();
+            if (!state.isAdmin) return;
+            state.pendingDeleteRoomId = roomId;
+            renderRooms();
+            setTimeout(() => {
+                if (state.pendingDeleteRoomId === roomId) {
+                    state.pendingDeleteRoomId = null;
+                    renderRooms();
+                }
+            }, 3500);
+        }
+
+        function confirmDeleteRoom(e, roomId) {
+            e.stopPropagation();
+            if (!state.isAdmin) return;
+            state.pendingDeleteRoomId = null;
+
+            if (state.rooms.length <= 1) {
+                showToast('Minimal harus tersisa 1 room aktif di server.', 'error');
+                return;
+            }
+
+            const idx = state.rooms.findIndex(r => r.id === roomId);
+            if (idx === -1) return;
+            const removed = state.rooms[idx];
+            state.rooms.splice(idx, 1);
+            state.roomsUpdatedAt = Date.now();
+            saveRoomsToStorage();
+            broadcastRoomSync();
+
+            if (state.activeRoomId === roomId) {
+                selectRoom(state.rooms[0].id);
+            } else {
+                renderRooms();
+            }
+            addCommsLog('ADMIN', `Menghapus room "${removed.name}" dari server`, 'sys');
+            showToast(`Room "${removed.name}" dihapus dari server.`, 'info');
+        }
+
+        function resetDefaultRooms() {
+            if (!state.isAdmin) return;
+            cancelEditRoom();
+            state.rooms = JSON.parse(JSON.stringify(DEFAULT_ROOMS));
+            state.roomsUpdatedAt = Date.now();
+            saveRoomsToStorage();
+            broadcastRoomSync();
+            selectRoom(state.rooms[0].id);
+            showToast('Daftar room dikembalikan ke kanal bawaan.', 'info');
+        }
+
+        function forceSyncAllClients() {
+            state.roomsUpdatedAt = Date.now();
+            saveRoomsToStorage();
+            broadcastRoomSync();
+            publishPresence();
+            showToast(`Daftar ${state.rooms.length} room disinkronkan ke seluruh client!`, 'success');
+        }
+
+        function sendAdminBroadcast(e) {
+            e.preventDefault();
+            if (!state.isAdmin) return;
+            const input = document.getElementById('admin-broadcast-input');
+            const text = (input.value || '').trim();
+            if (!text) return;
+
+            const payload = {
+                type: 'ADMIN_BROADCAST',
+                uid: myClientUid,
+                sender: state.callerId,
+                message: text,
+                timestamp: Date.now()
+            };
+
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/admin_cmd`, payload);
+            if (radioChannel) radioChannel.postMessage(payload);
+
+            showBroadcastBanner(`${state.callerId}: ${text}`);
+            addCommsLog('BROADCAST', text, 'sys');
+            input.value = '';
+            showToast('Pengumuman terkirim ke semua client!', 'success');
+        }
+
+        function showBroadcastBanner(text) {
+            const banner = document.getElementById('admin-broadcast-banner');
+            const textEl = document.getElementById('admin-broadcast-text');
+            if (!banner || !textEl) return;
+            textEl.textContent = text;
+            banner.classList.remove('hidden');
+            playBeep(1450, 0.08, 0.16);
+        }
+
+        function dismissBroadcastBanner() {
+            const banner = document.getElementById('admin-broadcast-banner');
+            if (banner) banner.classList.add('hidden');
+        }
+
+        // ==========================================
+        // 4. WEB AUDIO ENGINE, COMPRESSOR & CODEC
+        // ==========================================
+        async function initAudioSystem(showFeedback = false) {
+            try {
+                if (!audioCtx) {
+                    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                    audioCtx = new AudioContextClass();
+                }
+                if (audioCtx.state === 'suspended') {
+                    await audioCtx.resume();
+                }
+
+                if (!rxMasterGain) {
+                    rxMasterGain = audioCtx.createGain();
+                    rxMasterGain.gain.value = state.settings.rxVolume;
+                    rxAnalyser = audioCtx.createAnalyser();
+                    rxAnalyser.fftSize = 256;
+                    rxAnalyser.smoothingTimeConstant = 0.45;
+                    rxMasterGain.connect(rxAnalyser);
+                    rxAnalyser.connect(audioCtx.destination);
+                }
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Browser tidak mendukung akses mikrofon (memerlukan HTTPS).');
+                }
+
+                if (!micStream) {
+                    const selectedDeviceId = document.getElementById('audio-input-select').value;
+                    const constraints = {
+                        audio: {
+                            deviceId: (selectedDeviceId && selectedDeviceId !== 'default') ? { exact: selectedDeviceId } : undefined,
+                            noiseSuppression: state.settings.noiseSuppression,
+                            echoCancellation: state.settings.echoCancellation,
+                            autoGainControl: false
+                        }
+                    };
+                    micStream = await navigator.mediaDevices.getUserMedia(constraints);
+                    state.micAvailable = true;
+                    setupMicGraph();
+                    await refreshAudioDevices();
+                }
+
+                state.audioReady = true;
+                updateAudioEngineUi(true);
+                if (showFeedback) {
+                    showToast('Mikrofon & DSP Audio aktif siap digunakan.', 'success');
+                }
+                return true;
+            } catch (err) {
+                console.warn('Akses mikrofon gagal / diblokir:', err);
+                state.audioReady = !!audioCtx;
+                state.micAvailable = false;
+                updateAudioEngineUi(false);
+                if (showFeedback) {
+                    showToast('Mikrofon tidak diizinkan/tidak ditemukan. Mode RX & Simulasi tetap aktif.', 'error');
+                }
+                return false;
+            }
+        }
+
+        function updateAudioEngineUi(micOk) {
+            const btnText = document.getElementById('btn-init-audio-text');
+            const btn = document.getElementById('btn-init-audio');
+
+            if (micOk) {
+                if (btnText) btnText.textContent = 'Mic Siap';
+                if (btn) btn.className = 'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 transition';
+            }
+        }
+
+        async function refreshAudioDevices() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+            try {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const inputs = devices.filter(d => d.kind === 'audioinput');
+                const select = document.getElementById('audio-input-select');
+                const currentVal = select.value;
+                select.innerHTML = '<option value="default">Mikrofon / Soundcard Default Sistem</option>';
+                inputs.forEach((dev, i) => {
+                    const opt = document.createElement('option');
+                    opt.value = dev.deviceId;
+                    opt.textContent = dev.label || `Input Audio #${i + 1}`;
+                    select.appendChild(opt);
+                });
+                if ([...select.options].some(o => o.value === currentVal)) {
+                    select.value = currentVal;
+                }
+            } catch (e) {}
+        }
+
+        async function changeAudioDevice() {
+            if (micStream) {
+                micStream.getTracks().forEach(t => t.stop());
+                micStream = null;
+            }
+            await initAudioSystem(true);
+        }
+
+        async function reapplyMicConstraints() {
+            state.settings.noiseSuppression = document.getElementById('opt-noise-suppression').checked;
+            state.settings.echoCancellation = document.getElementById('opt-echo-cancel').checked;
+            if (micStream) {
+                const track = micStream.getAudioTracks()[0];
+                if (track && track.applyConstraints) {
+                    try {
+                        await track.applyConstraints({
+                            noiseSuppression: state.settings.noiseSuppression,
+                            echoCancellation: state.settings.echoCancellation
+                        });
+                        showToast('Filter mikrofon diperbarui.', 'info');
+                    } catch (e) {
+                        await changeAudioDevice();
+                    }
+                }
+            }
+        }
+
+        function setupMicGraph() {
+            if (!audioCtx || !micStream) return;
+            if (micSource) {
+                try { micSource.disconnect(); } catch (e) {}
+            }
+
+            micSource = audioCtx.createMediaStreamSource(micStream);
+            micGainNode = audioCtx.createGain();
+            micGainNode.gain.value = state.settings.micGain;
+
+            txFilterHigh = audioCtx.createBiquadFilter();
+            txFilterHigh.type = 'highpass';
+            txFilterHigh.frequency.value = 300;
+            txFilterHigh.Q.value = 0.7;
+
+            txFilterLow = audioCtx.createBiquadFilter();
+            txFilterLow.type = 'lowpass';
+            txFilterLow.frequency.value = 3400;
+            txFilterLow.Q.value = 0.7;
+
+            txCompressor = audioCtx.createDynamicsCompressor();
+            txMakeupGain = audioCtx.createGain();
+            txLimiter = audioCtx.createDynamicsCompressor();
+            txLimiter.threshold.value = -1.5;
+            txLimiter.knee.value = 2;
+            txLimiter.ratio.value = 20;
+            txLimiter.attack.value = 0.001;
+            txLimiter.release.value = 0.05;
+
+            applyCompressorSettings();
+
+            txAnalyser = audioCtx.createAnalyser();
+            txAnalyser.fftSize = 256;
+            txAnalyser.smoothingTimeConstant = 0.4;
+
+            sidetoneGain = audioCtx.createGain();
+            sidetoneGain.gain.value = 0;
+
+            micSource.connect(micGainNode);
+            micGainNode.connect(txFilterHigh);
+            txFilterHigh.connect(txFilterLow);
+            txFilterLow.connect(txCompressor);
+            txCompressor.connect(txMakeupGain);
+            txMakeupGain.connect(txLimiter);
+            txLimiter.connect(txAnalyser);
+            txLimiter.connect(sidetoneGain);
+            sidetoneGain.connect(audioCtx.destination);
+
+            if (!pcmProcessor && audioCtx.createScriptProcessor) {
+                pcmProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+                const silentSink = audioCtx.createGain();
+                silentSink.gain.value = 0;
+                txLimiter.connect(pcmProcessor);
+                pcmProcessor.connect(silentSink);
+                silentSink.connect(audioCtx.destination);
+
+                pcmProcessor.onaudioprocess = (e) => {
+                    if (!state.isTxActive || !state.micAvailable) return;
+                    const inputData = e.inputBuffer.getChannelData(0);
+                    handleCapturedMicSamples(inputData, audioCtx.sampleRate);
+                };
+            } else if (pcmProcessor) {
+                txLimiter.connect(pcmProcessor);
+            }
+        }
+
+        function setCodecMode(mode, silent = false) {
+            if (!CODEC_CONFIGS[mode]) return;
+            state.codecMode = mode;
+            txAccumChunks = [];
+            txAccumLength = 0;
+
+            ['edge', '3g', 'hd'].forEach(key => {
+                const btn = document.getElementById(`codec-${key}`);
+                if (!btn) return;
+                if (key === mode) {
+                    btn.className = 'codec-btn py-1.5 px-1.5 rounded-lg border border-sky-500 bg-sky-500/15 text-sky-300 text-[10px] font-semibold text-center transition';
+                } else {
+                    btn.className = 'codec-btn py-1.5 px-1.5 rounded-lg border border-gray-700 bg-panel text-gray-400 hover:text-gray-200 text-[10px] font-semibold text-center transition';
+                }
+            });
+
+            updateCodecTelemetryUi();
+            if (!silent) {
+                showToast(`Mode Codec diubah ke ${CODEC_CONFIGS[mode].label}`, 'info');
+            }
+        }
+
+        function updateCodecTelemetryUi() {
+            const cfg = CODEC_CONFIGS[state.codecMode] || CODEC_CONFIGS['3g'];
+            const badge = document.getElementById('net-codec-telemetry');
+            const label = document.getElementById('jitter-telemetry-label');
+            if (badge) badge.textContent = cfg.label;
+            if (label) {
+                label.textContent = `Jitter Jaringan: ${Math.round(estimatedJitterMs)} ms | Buffer: ${state.settings.jitterBufferMs} ms`;
+            }
+        }
+
+        function updateAudioParams() {
+            const micGainPct = parseInt(document.getElementById('slider-mic-gain').value, 10);
+            const rxVolPct = parseInt(document.getElementById('slider-rx-vol').value, 10);
+            const squelchDb = parseInt(document.getElementById('slider-squelch').value, 10);
+            const jitterMs = parseInt(document.getElementById('slider-jitter-buf').value, 10);
+            const rogerToneEl = document.getElementById('select-roger-tone');
+            const autoAdaptEl = document.getElementById('opt-auto-adaptive');
+            const compEnabledEl = document.getElementById('opt-tx-compressor');
+            const compThreshEl = document.getElementById('slider-comp-threshold');
+            const compRatioEl = document.getElementById('slider-comp-ratio');
+            const compMakeupEl = document.getElementById('slider-comp-makeup');
+
+            state.settings.micGain = micGainPct / 100;
+            state.settings.rxVolume = rxVolPct / 100;
+            state.settings.squelchDb = squelchDb;
+            state.settings.jitterBufferMs = jitterMs;
+            state.settings.txCompressor = compEnabledEl ? compEnabledEl.checked : true;
+            state.settings.compThreshold = compThreshEl ? parseFloat(compThreshEl.value) : -30;
+            state.settings.compRatio = compRatioEl ? parseFloat(compRatioEl.value) : 8;
+            state.settings.compMakeupDb = compMakeupEl ? parseFloat(compMakeupEl.value) : 4.5;
+            state.settings.rogerBeep = document.getElementById('opt-roger-beep').checked;
+            state.settings.rogerTone = rogerToneEl ? rogerToneEl.value : 'motorola_talkabout';
+            state.settings.squelchFx = document.getElementById('opt-squelch-fx').checked;
+            state.settings.voxEnabled = document.getElementById('opt-vox').checked;
+            state.settings.sidetone = document.getElementById('opt-sidetone').checked;
+            state.autoAdaptiveNet = autoAdaptEl ? autoAdaptEl.checked : true;
+
+            document.getElementById('val-mic-gain').textContent = `${micGainPct}%`;
+            document.getElementById('val-rx-vol').textContent = `${rxVolPct}%`;
+            document.getElementById('val-squelch').textContent = `${squelchDb} dB`;
+            document.getElementById('val-jitter-buf').textContent = `${jitterMs} ms`;
+            if (document.getElementById('val-comp-threshold')) {
+                document.getElementById('val-comp-threshold').textContent = `${state.settings.compThreshold} dB`;
+                document.getElementById('val-comp-ratio').textContent = `${state.settings.compRatio}:1`;
+                document.getElementById('val-comp-makeup').textContent = `+${state.settings.compMakeupDb.toFixed(1)} dB`;
+            }
+            updateCodecTelemetryUi();
+
+            if (micGainNode) micGainNode.gain.value = state.settings.micGain;
+            if (rxMasterGain) rxMasterGain.gain.value = state.settings.rxVolume;
+            applyCompressorSettings();
+            if (sidetoneGain) {
+                sidetoneGain.gain.value = (state.isTxActive && state.settings.sidetone) ? 0.35 : 0;
+            }
+        }
+
+        function applyCompressorPreset(preset) {
+            state.settings.compPreset = preset;
+            const presets = {
+                max_punch: { threshold: -30, ratio: 8, makeup: 4.5 },
+                voice_pro: { threshold: -24, ratio: 5, makeup: 2.5 },
+                soft_agc:  { threshold: -18, ratio: 3, makeup: 1.5 }
+            };
+            if (presets[preset]) {
+                document.getElementById('slider-comp-threshold').value = presets[preset].threshold;
+                document.getElementById('slider-comp-ratio').value = presets[preset].ratio;
+                document.getElementById('slider-comp-makeup').value = presets[preset].makeup;
+            }
+            updateAudioParams();
+        }
+
+        function onManualCompressorChange() {
+            const presetSelect = document.getElementById('select-comp-preset');
+            if (presetSelect) presetSelect.value = 'custom';
+            state.settings.compPreset = 'custom';
+            updateAudioParams();
+        }
+
+        function applyCompressorSettings() {
+            if (!txCompressor || !txMakeupGain) return;
+            if (state.settings.txCompressor) {
+                txCompressor.threshold.value = state.settings.compThreshold;
+                txCompressor.knee.value = 8;
+                txCompressor.ratio.value = state.settings.compRatio;
+                txCompressor.attack.value = 0.004;
+                txCompressor.release.value = 0.10;
+                txMakeupGain.gain.value = Math.pow(10, state.settings.compMakeupDb / 20);
+            } else {
+                txCompressor.threshold.value = 0;
+                txCompressor.ratio.value = 1;
+                txMakeupGain.gain.value = 1.0;
+            }
+        }
+
+        function resetAudioSettings() {
+            document.getElementById('slider-mic-gain').value = 120;
+            document.getElementById('slider-rx-vol').value = 85;
+            document.getElementById('slider-squelch').value = -52;
+            document.getElementById('slider-jitter-buf').value = 260;
+            document.getElementById('opt-tx-compressor').checked = true;
+            document.getElementById('select-comp-preset').value = 'max_punch';
+            document.getElementById('slider-comp-threshold').value = -30;
+            document.getElementById('slider-comp-ratio').value = 8;
+            document.getElementById('slider-comp-makeup').value = 4.5;
+            document.getElementById('opt-roger-beep').checked = true;
+            document.getElementById('select-roger-tone').value = 'motorola_talkabout';
+            document.getElementById('opt-squelch-fx').checked = true;
+            document.getElementById('opt-noise-suppression').checked = true;
+            document.getElementById('opt-echo-cancel').checked = true;
+            document.getElementById('opt-vox').checked = false;
+            document.getElementById('opt-sidetone').checked = false;
+            document.getElementById('opt-auto-adaptive').checked = true;
+            setCodecMode('3g', true);
+            updateAudioParams();
+            showToast('Pengaturan audio dikembalikan ke default.', 'info');
+        }
+
+        // ==========================================
+        // 5. CODEC KOMPRESI SUARA (IMA-ADPCM & G.711 u-LAW)
+        // ==========================================
+        const IMA_INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+        const IMA_STEP_TABLE = [
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+            50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
+            253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+            1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
+            3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+            12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
+        ];
+
+        function resampleLinear(samples, srcRate, dstRate) {
+            if (srcRate === dstRate) return samples;
+            const ratio = srcRate / dstRate;
+            const outLen = Math.floor(samples.length / ratio);
+            const out = new Float32Array(outLen);
+            for (let i = 0; i < outLen; i++) {
+                const pos = i * ratio;
+                const idx = Math.floor(pos);
+                const frac = pos - idx;
+                const s0 = samples[idx] || 0;
+                const s1 = samples[idx + 1] !== undefined ? samples[idx + 1] : s0;
+                out[i] = s0 + (s1 - s0) * frac;
+            }
+            return out;
+        }
+
+        function encodeImaAdpcm(floatSamples) {
+            const numSamples = floatSamples.length;
+            const byteLen = 4 + Math.ceil(numSamples / 2);
+            const out = new Uint8Array(byteLen);
+            const view = new DataView(out.buffer);
+
+            let predictor = Math.max(-32768, Math.min(32767, Math.round((floatSamples[0] || 0) * 32767)));
+            let stepIndex = 0;
+            view.setInt16(0, predictor, true);
+            out[2] = stepIndex;
+            out[3] = 0;
+
+            let bytePos = 4;
+            let highNibble = false;
+            let curByte = 0;
+
+            for (let i = 0; i < numSamples; i++) {
+                const sample = Math.max(-32768, Math.min(32767, Math.round(floatSamples[i] * 32767)));
+                let diff = sample - predictor;
+                let code = 0;
+                if (diff < 0) {
+                    code = 8;
+                    diff = -diff;
+                }
+                let step = IMA_STEP_TABLE[stepIndex];
+                let tempStep = step;
+                if (diff >= tempStep) { code |= 4; diff -= tempStep; }
+                tempStep >>= 1;
+                if (diff >= tempStep) { code |= 2; diff -= tempStep; }
+                tempStep >>= 1;
+                if (diff >= tempStep) { code |= 1; }
+
+                let diffq = step >> 3;
+                if (code & 4) diffq += step;
+                if (code & 2) diffq += step >> 1;
+                if (code & 1) diffq += step >> 2;
+                if (code & 8) predictor -= diffq;
+                else predictor += diffq;
+
+                predictor = Math.max(-32768, Math.min(32767, predictor));
+                stepIndex = Math.max(0, Math.min(88, stepIndex + IMA_INDEX_TABLE[code]));
+
+                if (!highNibble) {
+                    curByte = code & 0x0F;
+                    highNibble = true;
+                } else {
+                    curByte |= (code & 0x0F) << 4;
+                    out[bytePos++] = curByte;
+                    highNibble = false;
+                }
+            }
+            if (highNibble) {
+                out[bytePos] = curByte;
+            }
+            return out;
+        }
+
+        function decodeImaAdpcm(bytes) {
+            if (bytes.length < 4) return new Float32Array(0);
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            let predictor = view.getInt16(0, true);
+            let stepIndex = Math.max(0, Math.min(88, bytes[2]));
+            const dataBytes = bytes.length - 4;
+            const numSamples = dataBytes * 2;
+            const out = new Float32Array(numSamples);
+
+            let outIdx = 0;
+            for (let i = 4; i < bytes.length; i++) {
+                const b = bytes[i];
+                for (let nib = 0; nib < 2; nib++) {
+                    const code = (nib === 0) ? (b & 0x0F) : ((b >> 4) & 0x0F);
+                    const step = IMA_STEP_TABLE[stepIndex];
+                    let diffq = step >> 3;
+                    if (code & 4) diffq += step;
+                    if (code & 2) diffq += step >> 1;
+                    if (code & 1) diffq += step >> 2;
+                    if (code & 8) predictor -= diffq;
+                    else predictor += diffq;
+
+                    predictor = Math.max(-32768, Math.min(32767, predictor));
+                    stepIndex = Math.max(0, Math.min(88, stepIndex + IMA_INDEX_TABLE[code]));
+                    out[outIdx++] = predictor / 32768;
+                }
+            }
+            return out;
+        }
+
+        function linearToUlaw(sample) {
+            const BIAS = 0x84;
+            const CLIP = 32635;
+            let s = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
+            let sign = (s >> 8) & 0x80;
+            if (sign !== 0) s = -s;
+            if (s > CLIP) s = CLIP;
+            s += BIAS;
+            let exponent = 7;
+            for (let expMask = 0x4000; (s & expMask) === 0 && exponent > 0; exponent--, expMask >>= 1) {}
+            const mantissa = (s >> (exponent + 3)) & 0x0F;
+            return ~(sign | (exponent << 4) | mantissa) & 0xFF;
+        }
+
+        function ulawToLinear(uVal) {
+            uVal = ~uVal & 0xFF;
+            const sign = uVal & 0x80;
+            const exponent = (uVal >> 4) & 0x07;
+            const mantissa = uVal & 0x0F;
+            let sample = ((mantissa << 3) + 0x84) << exponent;
+            sample -= 0x84;
+            return (sign !== 0 ? -sample : sample) / 32768;
+        }
+
+        function encodeUlaw(floatSamples) {
+            const out = new Uint8Array(floatSamples.length);
+            for (let i = 0; i < floatSamples.length; i++) {
+                out[i] = linearToUlaw(floatSamples[i]);
+            }
+            return out;
+        }
+
+        function decodeUlaw(bytes) {
+            const out = new Float32Array(bytes.length);
+            for (let i = 0; i < bytes.length; i++) {
+                out[i] = ulawToLinear(bytes[i]);
+            }
+            return out;
+        }
+
+        function handleCapturedMicSamples(rawSamples, srcSampleRate) {
+            const cfg = CODEC_CONFIGS[state.codecMode] || CODEC_CONFIGS['3g'];
+            const resampled = resampleLinear(rawSamples, srcSampleRate, cfg.sampleRate);
+
+            txAccumChunks.push(resampled);
+            txAccumLength += resampled.length;
+
+            if (txAccumLength >= cfg.batchSamples) {
+                flushTxAudioBuffer();
+            }
+        }
+
+        function flushTxAudioBuffer() {
+            if (txAccumLength <= 0) return;
+            const cfg = CODEC_CONFIGS[state.codecMode] || CODEC_CONFIGS['3g'];
+            const merged = new Float32Array(txAccumLength);
+            let offset = 0;
+            for (const chunk of txAccumChunks) {
+                merged.set(chunk, offset);
+                offset += chunk.length;
+            }
+            txAccumChunks = [];
+            txAccumLength = 0;
+
+            const encodedPayload = cfg.type === 'adpcm'
+                ? encodeImaAdpcm(merged)
+                : encodeUlaw(merged);
+
+            transmitEncodedAudioPacket(cfg.id, txSeqNumber++, encodedPayload);
+        }
+
+        function transmitEncodedAudioPacket(codecId, seq, payloadBytes) {
+            const uidBytes = textEncoder.encode(myClientUid);
+            const callerBytes = textEncoder.encode(state.callerId);
+
+            const headerLen = 7 + uidBytes.length + callerBytes.length;
+            const packet = new Uint8Array(headerLen + payloadBytes.length);
+            packet[0] = 0x52;
+            packet[1] = 0x47;
+            packet[2] = codecId;
+            packet[3] = (seq >> 8) & 0xFF;
+            packet[4] = seq & 0xFF;
+            packet[5] = uidBytes.length;
+            packet.set(uidBytes, 6);
+            packet[6 + uidBytes.length] = callerBytes.length;
+            packet.set(callerBytes, 7 + uidBytes.length);
+            packet.set(payloadBytes, headerLen);
+
+            if (mqttClient && mqttConnected) {
+                mqttClient.publish(`rgrcommunity/v2/${state.networkCode}/audio/${state.activeRoomId}`, packet, { qos: 0 });
+            }
+
+            if (radioChannel) {
+                radioChannel.postMessage({
+                    type: 'AUDIO_BINARY',
+                    roomId: state.activeRoomId,
+                    packet: packet.buffer
+                });
+            }
+        }
+
+        function handleIncomingBinaryAudio(arrayBufferOrUint8) {
+            const bytes = arrayBufferOrUint8 instanceof Uint8Array
+                ? arrayBufferOrUint8
+                : new Uint8Array(arrayBufferOrUint8);
+
+            if (bytes.length < 8 || bytes[0] !== 0x52 || bytes[1] !== 0x47) return;
+
+            const codecId = bytes[2];
+            const uidLen = bytes[5];
+            if (bytes.length < 7 + uidLen) return;
+
+            const senderUid = textDecoder.decode(bytes.subarray(6, 6 + uidLen));
+            if (senderUid === myClientUid) return;
+
+            const callerLen = bytes[6 + uidLen];
+            const payloadOffset = 7 + uidLen + callerLen;
+            if (bytes.length <= payloadOffset) return;
+
+            const callerId = textDecoder.decode(bytes.subarray(7 + uidLen, payloadOffset)) || 'UNIT-RX';
+            const payload = bytes.subarray(payloadOffset);
+
+            const nowMs = performance.now();
+            if (lastPacketArrivalMs > 0) {
+                const delta = nowMs - lastPacketArrivalMs;
+                const expectedMs = codecId === 3 ? 200 : 240;
+                const jitterSample = Math.abs(delta - expectedMs);
+                estimatedJitterMs = estimatedJitterMs * 0.8 + jitterSample * 0.2;
+
+                if (state.autoAdaptiveNet && estimatedJitterMs > 95) {
+                    const targetBuf = Math.min(600, Math.max(state.settings.jitterBufferMs, Math.round(estimatedJitterMs * 1.8)));
+                    if (targetBuf > state.settings.jitterBufferMs + 20) {
+                        state.settings.jitterBufferMs = targetBuf;
+                        const slider = document.getElementById('slider-jitter-buf');
+                        if (slider) slider.value = targetBuf;
+                        document.getElementById('val-jitter-buf').textContent = `${targetBuf} ms`;
+                    }
+                }
+                updateCodecTelemetryUi();
+            }
+            lastPacketArrivalMs = nowMs;
+
+            clearTimeout(rxEndDelayTimeout);
+            if (!state.isRxActive) {
+                setIncomingRxState(true, callerId);
+            }
+
+            let decodedSamples;
+            let sampleRate = 8000;
+            if (codecId === 1) {
+                sampleRate = 6000;
+                decodedSamples = decodeImaAdpcm(payload);
+            } else if (codecId === 2) {
+                sampleRate = 8000;
+                decodedSamples = decodeImaAdpcm(payload);
+            } else {
+                sampleRate = 8000;
+                decodedSamples = decodeUlaw(payload);
+            }
+
+            scheduleRxAudioPlayback(decodedSamples, sampleRate);
+        }
+
+        async function scheduleRxAudioPlayback(floatSamples, sampleRate) {
+            if (!floatSamples || floatSamples.length === 0) return;
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) {
+                    audioCtx = new AudioContextClass();
+                }
+            }
+            if (!audioCtx) return;
+
+            if (!rxMasterGain) {
+                rxMasterGain = audioCtx.createGain();
+                rxMasterGain.gain.value = state.settings.rxVolume;
+                rxAnalyser = audioCtx.createAnalyser();
+                rxAnalyser.fftSize = 256;
+                rxAnalyser.smoothingTimeConstant = 0.45;
+                rxMasterGain.connect(rxAnalyser);
+                rxAnalyser.connect(audioCtx.destination);
+            }
+
+            if (audioCtx.state === 'suspended') {
+                try {
+                    await audioCtx.resume();
+                } catch (e) {
+                    return;
+                }
+            }
+
+            const fadeSamples = Math.min(Math.floor(sampleRate * 0.004), Math.floor(floatSamples.length / 4));
+            for (let i = 0; i < fadeSamples; i++) {
+                const gain = i / fadeSamples;
+                floatSamples[i] *= gain;
+                floatSamples[floatSamples.length - 1 - i] *= gain;
+            }
+
+            const buffer = audioCtx.createBuffer(1, floatSamples.length, sampleRate);
+            buffer.getChannelData(0).set(floatSamples);
+
+            const src = audioCtx.createBufferSource();
+            src.buffer = buffer;
+            src.connect(rxMasterGain);
+
+            const now = audioCtx.currentTime;
+            const jitterSec = state.settings.jitterBufferMs / 1000;
+
+            if (rxNextPlayTime < now || rxNextPlayTime > now + 1.5) {
+                rxNextPlayTime = now + jitterSec;
+            }
+
+            src.start(rxNextPlayTime);
+            rxNextPlayTime += buffer.duration;
+        }
+
+        // ==========================================
+        // 6. KONTROL PTT (PUSH-TO-TALK) & SIMULASI RX
+        // ==========================================
+        function setupPttControls() {
+            const btn = document.getElementById('btn-ptt');
+            if (!btn) return;
+
+            btn.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                if (!state.isTxLatched) startTx();
+            });
+            window.addEventListener('mouseup', () => {
+                if (state.isTxActive && !state.isTxLatched && !state.ftdi.cosTriggeredTx) {
+                    stopTx();
+                }
+            });
+
+            btn.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                if (!state.isTxLatched) startTx();
+            }, { passive: false });
+            btn.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                if (state.isTxActive && !state.isTxLatched) stopTx();
+            });
+            btn.addEventListener('touchcancel', () => {
+                if (state.isTxActive && !state.isTxLatched) stopTx();
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space' && !e.repeat) {
+                    const tag = document.activeElement ? document.activeElement.tagName : '';
+                    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+                    e.preventDefault();
+                    if (!state.isTxLatched) startTx();
+                }
+            });
+            window.addEventListener('keyup', (e) => {
+                if (e.code === 'Space') {
+                    const tag = document.activeElement ? document.activeElement.tagName : '';
+                    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+                    e.preventDefault();
+                    if (state.isTxActive && !state.isTxLatched) stopTx();
+                }
+            });
+        }
+
+        function togglePttLatch() {
+            state.isTxLatched = !state.isTxLatched;
+            const dot = document.getElementById('latch-dot');
+            const btn = document.getElementById('btn-ptt-latch');
+
+            if (state.isTxLatched) {
+                dot.className = 'w-2 h-2 rounded-full bg-red-500 animate-ping';
+                btn.classList.add('border-red-500/60', 'text-red-300');
+                startTx();
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-gray-600';
+                btn.classList.remove('border-red-500/60', 'text-red-300');
+                stopTx();
+            }
+        }
+
+        async function startTx() {
+            if (state.isTxActive) return;
+
+            const activeRoom = state.rooms.find(r => r.id === state.activeRoomId);
+            if (activeRoom && activeRoom.access === 'MONITOR' && !state.isAdmin) {
+                showToast('Room ini berstatus MONITOR ONLY (hanya Administrator yang dapat memancar).', 'error');
+                if (state.isTxLatched) togglePttLatch();
+                return;
+            }
+
+            if (!state.audioReady) {
+                await initAudioSystem(false);
+            } else if (audioCtx && audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+
+            state.isTxActive = true;
+            txAccumChunks = [];
+            txAccumLength = 0;
+            txSeqNumber = 0;
+
+            if (sidetoneGain) {
+                sidetoneGain.gain.value = state.settings.sidetone ? 0.35 : 0;
+            }
+
+            const btn = document.getElementById('btn-ptt');
+            const ring = document.getElementById('ptt-outer-ring');
+            const iconWrap = document.getElementById('ptt-icon-wrap');
+            const mainLabel = document.getElementById('ptt-main-label');
+            const subLabel = document.getElementById('ptt-sub-label');
+
+            btn.className = 'w-full h-full rounded-full bg-gradient-to-b from-red-600 via-red-700 to-red-900 border-2 border-red-400 shadow-ptt-active flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer scale-95 transition-all duration-100 focus:outline-none touch-none';
+            ring.classList.add('border-red-500/70');
+            iconWrap.className = 'w-11 h-11 rounded-full bg-red-950/80 border border-red-400 flex items-center justify-center text-white animate-pulse';
+            mainLabel.textContent = 'ON AIR (TX)';
+            subLabel.textContent = state.isTxLatched ? 'MODE KUNCI AKTIF' : 'LEPAS UNTUK SELESAI';
+
+            updateTransceiverPill('tx');
+            syncFtdiRtsState();
+            publishPresence();
+            renderConnectedClients();
+
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/signal/${state.activeRoomId}`, {
+                type: 'TX_START',
+                uid: myClientUid,
+                roomId: state.activeRoomId,
+                callerId: state.callerId
+            });
+
+            if (radioChannel) {
+                radioChannel.postMessage({
+                    type: 'TX_START',
+                    roomId: state.activeRoomId,
+                    callerId: state.callerId
+                });
+            }
+
+            addCommsLog(state.callerId, 'Mulai memancarkan sinyal (TX)...', 'tx');
+        }
+
+        function stopTx() {
+            if (!state.isTxActive) return;
+            flushTxAudioBuffer();
+            state.isTxActive = false;
+            state.ftdi.cosTriggeredTx = false;
+
+            if (sidetoneGain) sidetoneGain.gain.value = 0;
+
+            const btn = document.getElementById('btn-ptt');
+            const ring = document.getElementById('ptt-outer-ring');
+            const iconWrap = document.getElementById('ptt-icon-wrap');
+            const mainLabel = document.getElementById('ptt-main-label');
+            const subLabel = document.getElementById('ptt-sub-label');
+
+            btn.className = 'w-full h-full rounded-full bg-gradient-to-b from-gray-700 via-gray-800 to-gray-900 border-2 border-gray-600 shadow-ptt-idle flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer active:scale-95 transition-all duration-100 focus:outline-none touch-none';
+            ring.classList.remove('border-red-500/70');
+            iconWrap.className = 'w-11 h-11 rounded-full bg-gray-900/80 border border-gray-700 flex items-center justify-center text-gray-300 transition-colors';
+            mainLabel.textContent = 'TEKAN PTT';
+            subLabel.textContent = 'TAHAN UNTUK BICARA';
+
+            updateTransceiverPill(state.isRxActive ? 'rx' : 'standby');
+            updateLedBarVisuals('tx', 0);
+            syncFtdiRtsState();
+            publishPresence();
+            renderConnectedClients();
+
+            playRogerBeep();
+
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/signal/${state.activeRoomId}`, {
+                type: 'TX_END',
+                uid: myClientUid,
+                roomId: state.activeRoomId,
+                callerId: state.callerId,
+                rogerTone: state.settings.rogerBeep ? state.settings.rogerTone : null
+            });
+
+            if (radioChannel) {
+                radioChannel.postMessage({
+                    type: 'TX_END',
+                    roomId: state.activeRoomId,
+                    callerId: state.callerId,
+                    rogerTone: state.settings.rogerBeep ? state.settings.rogerTone : null
+                });
+            }
+
+            addCommsLog(state.callerId, 'Transmisi TX selesai.', 'tx');
+        }
+
+        function setIncomingRxState(active, callerId = null) {
+            state.isRxActive = active;
+            const box = document.getElementById('incoming-caller-box');
+            const dot = document.getElementById('incoming-caller-dot');
+            const label = document.getElementById('incoming-caller-id');
+            const timerEl = document.getElementById('rx-timer');
+
+            if (active) {
+                box.className = 'bg-emerald-950/40 border border-emerald-500/60 rounded-xl p-2.5 transition-colors';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0';
+                label.className = 'font-mono text-xs sm:text-sm font-bold text-emerald-300 truncate';
+                label.textContent = callerId || 'SINYAL MASUK';
+
+                if (!state.rxTimerInterval) {
+                    state.rxStartTime = Date.now();
+                    state.rxTimerInterval = setInterval(() => {
+                        const sec = Math.floor((Date.now() - state.rxStartTime) / 1000);
+                        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+                        const s = String(sec % 60).padStart(2, '0');
+                        timerEl.textContent = `${m}:${s}`;
+                    }, 500);
+                }
+                if (!state.isTxActive) updateTransceiverPill('rx');
+            } else {
+                box.className = 'bg-gray-900/90 border border-gray-800 rounded-xl p-2.5 transition-colors';
+                dot.className = 'w-2 h-2 rounded-full bg-gray-600 shrink-0';
+                label.className = 'font-mono text-xs sm:text-sm font-bold text-gray-400 truncate';
+                label.textContent = '--- MENUNGGU ---';
+                clearInterval(state.rxTimerInterval);
+                state.rxTimerInterval = null;
+                timerEl.textContent = '00:00';
+                rxSimulatedLevel = 0;
+                updateLedBarVisuals('rx', 0);
+                if (!state.isTxActive) updateTransceiverPill('standby');
+            }
+
+            syncFtdiRtsState();
+        }
+
+        function updateTransceiverPill(mode) {
+            const pill = document.getElementById('transceiver-state-pill');
+            const dot = document.getElementById('transceiver-state-dot');
+            const text = document.getElementById('transceiver-state-text');
+
+            if (mode === 'tx') {
+                pill.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-red-950/80 border border-red-500/60 flex items-center gap-1.5';
+                dot.className = 'w-2 h-2 rounded-full bg-red-500 animate-ping';
+                text.className = 'font-mono text-[11px] font-bold text-red-300';
+                text.textContent = 'ON AIR (TX)';
+            } else if (mode === 'rx') {
+                pill.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-emerald-950/80 border border-emerald-500/60 flex items-center gap-1.5';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                text.className = 'font-mono text-[11px] font-bold text-emerald-300';
+                text.textContent = 'MENERIMA (RX)';
+            } else {
+                pill.className = 'shrink-0 px-2.5 py-1 rounded-lg bg-gray-900 border border-gray-700 flex items-center gap-1.5';
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+                text.className = 'font-mono text-[11px] font-bold text-gray-300';
+                text.textContent = 'STANDBY';
+            }
+        }
+
+        async function triggerSimulatedIncomingCall() {
+            if (state.isRxActive) return;
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+            }
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+            const simCaller = 'UNIT-PATROLI-02';
+            setIncomingRxState(true, simCaller);
+            playSquelchNoise(0.08);
+            addCommsLog(simCaller, 'Tes sinyal masuk (Simulasi RX)...', 'rx');
+
+            playBeep(680, 0.12, 0.12);
+            state.simRxInterval = setInterval(() => {
+                rxSimulatedLevel = 0.35 + Math.random() * 0.52;
+            }, 90);
+
+            state.simRxTimeout = setTimeout(() => {
+                clearInterval(state.simRxInterval);
+                rxSimulatedLevel = 0;
+                setIncomingRxState(false, null);
+                playRogerBeep();
+                addCommsLog(simCaller, 'Sinyal masuk RX selesai', 'rx');
+            }, 2500);
+        }
+
+        // ==========================================
+        // 7. EFEK SUARA RADIO (ROGER BEEP & SQUELCH)
+        // ==========================================
+        function playBeep(freq = 1200, duration = 0.09, volume = 0.18, waveType = 'sine') {
+            if (!audioCtx || audioCtx.state !== 'running') return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = waveType;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                gain.gain.setValueAtTime(volume * state.settings.rxVolume, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {}
+        }
+
+        function playRogerBeep(overrideTone = null) {
+            if (!state.settings.rogerBeep || !audioCtx) return;
+            const tone = overrideTone || state.settings.rogerTone;
+
+            if (tone === 'motorola_talkabout') {
+                playBeep(2400, 0.055, 0.22);
+                setTimeout(() => playBeep(1800, 0.075, 0.22), 55);
+            } else if (tone === 'motorola_mdc') {
+                playBeep(1950, 0.045, 0.22);
+                setTimeout(() => playBeep(1950, 0.065, 0.22), 75);
+            } else if (tone === 'kenwood') {
+                playBeep(1200, 0.045, 0.20);
+                setTimeout(() => playBeep(1500, 0.045, 0.20), 50);
+                setTimeout(() => playBeep(1900, 0.070, 0.20), 100);
+            } else if (tone === 'nextel') {
+                playBeep(1800, 0.032, 0.20);
+                setTimeout(() => playBeep(2400, 0.032, 0.20), 34);
+                setTimeout(() => playBeep(1800, 0.032, 0.20), 68);
+                setTimeout(() => playBeep(2400, 0.050, 0.20), 102);
+            } else if (tone === 'nasa_quindar') {
+                playBeep(2525, 0.14, 0.18);
+            } else if (tone === 'dual') {
+                playBeep(1100, 0.06, 0.2);
+                setTimeout(() => playBeep(1650, 0.08, 0.2), 65);
+            } else {
+                playBeep(parseInt(tone, 10) || 1200, 0.09, 0.2);
+            }
+        }
+
+        async function previewRogerBeep() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContextClass();
+            }
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+            const prevEnabled = state.settings.rogerBeep;
+            state.settings.rogerBeep = true;
+            playRogerBeep(document.getElementById('select-roger-tone').value);
+            state.settings.rogerBeep = prevEnabled;
+        }
+
+        function playSquelchNoise(duration = 0.07) {
+            if (!state.settings.squelchFx || !audioCtx || audioCtx.state !== 'running') return;
+            try {
+                const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+                const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = (Math.random() * 2 - 1) * 0.14;
+                }
+                const noise = audioCtx.createBufferSource();
+                noise.buffer = buffer;
+
+                const filter = audioCtx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 1800;
+
+                const gain = audioCtx.createGain();
+                gain.gain.value = 0.22 * state.settings.rxVolume;
+
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(audioCtx.destination);
+                noise.start();
+            } catch (e) {}
+        }
+
+        // ==========================================
+        // 8. INTERFACE FTDI 232 (WEB SERIAL RTS PTT)
+        // ==========================================
+        async function toggleFtdiConnection() {
+            if (state.ftdi.connected) {
+                await disconnectFtdiPort();
+                return;
+            }
+
+            if (!('serial' in navigator)) {
+                showToast('Browser ini tidak mendukung Web Serial. Gunakan Chrome / Edge di PC/Laptop.', 'error');
+                return;
+            }
+
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 9600 });
+                state.ftdi.port = port;
+                state.ftdi.connected = true;
+
+                updateFtdiUi();
+                await syncFtdiRtsState();
+                startFtdiSignalPolling();
+                showToast('FTDI 232 terhubung! Kontrol RTS PTT siap.', 'success');
+                addCommsLog('FTDI-232', 'Port USB-Serial FTDI 232 terhubung (RTS Ready)', 'sys');
+            } catch (err) {
+                if (err && err.name !== 'NotFoundError') {
+                    showToast('Gagal membuka port FTDI 232: ' + err.message, 'error');
+                }
+            }
+        }
+
+        async function disconnectFtdiPort() {
+            stopFtdiSignalPolling();
+            if (state.ftdi.port) {
+                try {
+                    const idleSignal = state.ftdi.polarity === 'inverted';
+                    await state.ftdi.port.setSignals({ requestToSend: idleSignal, dataTerminalReady: false });
+                    await state.ftdi.port.close();
+                } catch (e) {}
+            }
+            handleFtdiDisconnected('Koneksi FTDI 232 diputuskan.');
+        }
+
+        function handleFtdiDisconnected(reason) {
+            stopFtdiSignalPolling();
+            state.ftdi.port = null;
+            state.ftdi.connected = false;
+            state.ftdi.rtsActive = false;
+            state.ftdi.ctsActive = false;
+            updateFtdiUi();
+            showToast(reason, 'info');
+        }
+
+        function updateFtdiConfig() {
+            state.ftdi.triggerMode = document.getElementById('ftdi-trigger-mode').value;
+            state.ftdi.polarity = document.getElementById('ftdi-rts-polarity').value;
+            state.ftdi.cosAutoPtt = document.getElementById('opt-ftdi-cos').checked;
+            syncFtdiRtsState();
+        }
+
+        async function syncFtdiRtsState(forceOverride = null) {
+            let shouldAssert = false;
+            if (forceOverride !== null) {
+                shouldAssert = forceOverride;
+            } else if (state.ftdi.triggerMode === 'gateway') {
+                shouldAssert = state.isRxActive;
+            } else if (state.ftdi.triggerMode === 'tx') {
+                shouldAssert = state.isTxActive;
+            } else if (state.ftdi.triggerMode === 'both') {
+                shouldAssert = state.isRxActive || state.isTxActive;
+            }
+
+            state.ftdi.rtsActive = shouldAssert;
+
+            if (state.ftdi.connected && state.ftdi.port) {
+                const rtsPinValue = state.ftdi.polarity === 'inverted' ? !shouldAssert : shouldAssert;
+                try {
+                    await state.ftdi.port.setSignals({ requestToSend: rtsPinValue });
+                } catch (e) {
+                    console.warn('Gagal mengatur sinyal RTS FTDI:', e);
+                }
+            }
+            updateFtdiUi();
+        }
+
+        async function testFtdiRtsPulse() {
+            if (!state.ftdi.connected) return;
+            showToast('Mengaktifkan pin RTS FTDI selama 1 detik...', 'info');
+            await syncFtdiRtsState(true);
+            setTimeout(async () => {
+                await syncFtdiRtsState(null);
+            }, 1000);
+        }
+
+        function startFtdiSignalPolling() {
+            stopFtdiSignalPolling();
+            state.ftdi.pollTimer = setInterval(async () => {
+                if (!state.ftdi.connected || !state.ftdi.port) return;
+                try {
+                    const signals = await state.ftdi.port.getSignals();
+                    const cts = !!signals.clearToSend;
+                    state.ftdi.ctsActive = cts;
+                    updateFtdiUi();
+
+                    if (state.ftdi.cosAutoPtt) {
+                        if (cts && !state.isTxActive) {
+                            state.ftdi.cosTriggeredTx = true;
+                            startTx();
+                        } else if (!cts && state.isTxActive && state.ftdi.cosTriggeredTx) {
+                            stopTx();
+                        }
+                    }
+                } catch (e) {}
+            }, 120);
+        }
+
+        function stopFtdiSignalPolling() {
+            if (state.ftdi.pollTimer) {
+                clearInterval(state.ftdi.pollTimer);
+                state.ftdi.pollTimer = null;
+            }
+        }
+
+        function updateFtdiUi() {
+            const badge = document.getElementById('ftdi-status-badge');
+            const headerBadge = document.getElementById('ftdi-header-badge');
+            const btnConnect = document.getElementById('btn-ftdi-connect');
+            const btnTest = document.getElementById('btn-ftdi-test');
+            const pinMonitor = document.getElementById('ftdi-pin-monitor');
+
+            if (state.ftdi.connected) {
+                badge.textContent = state.ftdi.rtsActive ? 'RTS AKTIF (TX)' : 'TERHUBUNG';
+                badge.className = state.ftdi.rtsActive
+                    ? 'px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse'
+                    : 'px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+
+                btnConnect.textContent = 'Putuskan FTDI 232';
+                btnConnect.className = 'flex-1 py-1.5 px-3 rounded-lg bg-gray-800 hover:bg-gray-700 text-amber-300 border border-amber-500/40 font-bold text-xs transition';
+                btnTest.disabled = false;
+
+                if (headerBadge) {
+                    headerBadge.className = state.ftdi.rtsActive
+                        ? 'hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-red-500/20 text-red-300 border border-red-500/40'
+                        : 'hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+                    headerBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${state.ftdi.rtsActive ? 'bg-red-400 animate-ping' : 'bg-emerald-400'}"></span> FTDI RTS: ${state.ftdi.rtsActive ? 'PTT ON' : 'READY'}`;
+                }
+            } else {
+                badge.textContent = 'TERPUTUS';
+                badge.className = 'px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-gray-800 text-gray-400 border border-gray-700';
+
+                btnConnect.textContent = 'Hubungkan FTDI 232 (USB)';
+                btnConnect.className = 'flex-1 py-1.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-gray-950 font-bold text-xs transition shadow-sm';
+                btnTest.disabled = true;
+
+                if (headerBadge) {
+                    headerBadge.className = 'hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-gray-800 text-gray-400 border border-gray-700';
+                    headerBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-gray-500"></span> FTDI RTS: OFF`;
+                }
+            }
+
+            if (pinMonitor) {
+                pinMonitor.textContent = `PIN: RTS=${state.ftdi.rtsActive ? 'ACTIVE' : 'IDLE'} | CTS=${state.ftdi.ctsActive ? 'HIGH' : 'IDLE'}`;
+            }
+        }
+
+        // ==========================================
+        // 9. JARINGAN REAL-TIME & SINKRONISASI ROOM
+        // ==========================================
+        function applyNetworkCode() {
+            const input = document.getElementById('network-code-input');
+            const newCode = sanitizeNetworkCode(input.value);
+            input.value = newCode;
+            if (newCode === state.networkCode) return;
+
+            state.networkCode = newCode;
+            state.onlinePeers = {};
+            localStorage.setItem(STORAGE_KEYS.NETWORK_CODE, newCode);
+            connectMqttNetwork();
+            renderRooms();
+            renderConnectedClients();
+            showToast(`Terhubung ke Server: ${newCode}`, 'success');
+        }
+
+        function copyTextToClipboard(text, successMsg) {
+            try {
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                textarea.setAttribute('readonly', '');
+                textarea.style.position = 'fixed';
+                textarea.style.left = '-9999px';
+                document.body.appendChild(textarea);
+                textarea.select();
+                const ok = document.execCommand('copy');
+                document.body.removeChild(textarea);
+                if (ok) {
+                    showToast(successMsg, 'success');
+                    return;
+                }
+            } catch (e) {}
+
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => {
+                    showToast(successMsg, 'success');
+                }).catch(() => {
+                    showToast('Salin URL dari bilah browser untuk membagikan server ini.', 'info');
+                });
+            } else {
+                showToast('Salin URL dari bilah browser untuk membagikan server ini.', 'info');
+            }
+        }
+
+        function copyClientInviteLink() {
+            const url = new URL(window.location.href);
+            url.searchParams.set('group', state.networkCode);
+            url.searchParams.set('room', state.activeRoomId);
+            url.searchParams.set('role', 'client');
+            copyTextToClipboard(url.toString(), 'Link Client disalin! Semua client via link ini akan melihat room server Anda.');
+        }
+
+        function copyAdminInviteLink() {
+            const url = new URL(window.location.href);
+            url.searchParams.set('group', state.networkCode);
+            url.searchParams.set('room', state.activeRoomId);
+            url.searchParams.delete('role');
+            copyTextToClipboard(url.toString(), 'Link Konsol Administrator berhasil disalin!');
+        }
+
+        function applyIncomingRoomSync(incomingRooms, incomingUpdatedAt = 0) {
+            if (!Array.isArray(incomingRooms) || incomingRooms.length === 0) return;
+
+            state.rooms = incomingRooms;
+            state.roomsUpdatedAt = incomingUpdatedAt || Date.now();
+            saveRoomsToStorage();
+
+            // Jika client membuka link dengan parameter ?room=... yang baru diterima dari server
+            if (state.pendingUrlRoomId && state.rooms.some(r => r.id === state.pendingUrlRoomId)) {
+                const targetId = state.pendingUrlRoomId;
+                state.pendingUrlRoomId = null;
+                selectRoom(targetId);
+                return;
+            }
+
+            if (!state.rooms.some(r => r.id === state.activeRoomId)) {
+                selectRoom(state.rooms[0].id);
+                showToast('Room aktif sebelumnya telah dihapus Admin. Dialihkan ke saluran utama.', 'info');
+                return;
+            }
+
+            updateActiveRoomDisplay();
+            renderRooms();
+            renderConnectedClients();
+        }
+
+        function setupLocalBroadcastChannel() {
+            if (!('BroadcastChannel' in window)) return;
+            radioChannel = new BroadcastChannel('rgr_community_ptt_v3');
+            radioChannel.onmessage = (event) => {
+                const msg = event.data;
+                if (!msg) return;
+
+                if (msg.type === 'ROOM_SYNC' && msg.networkCode === state.networkCode) {
+                    applyIncomingRoomSync(msg.rooms, msg.updatedAt);
+                    return;
+                }
+
+                if (msg.type === 'SYNC_REQ' && msg.networkCode === state.networkCode && state.isAdmin) {
+                    broadcastRoomSync();
+                    return;
+                }
+
+                if (msg.type === 'ADMIN_BROADCAST' && msg.networkCode === state.networkCode) {
+                    showBroadcastBanner(`${msg.sender}: ${msg.message}`);
+                    addCommsLog('BROADCAST', msg.message, 'sys');
+                    return;
+                }
+
+                if (msg.type === 'ADMIN_MOVE_CLIENT' && msg.networkCode === state.networkCode && msg.targetUid === myClientUid) {
+                    selectRoom(msg.targetRoomId);
+                    showToast(`Admin memindahkan Anda ke room "${msg.targetRoomName}"`, 'info');
+                    return;
+                }
+
+                if (msg.roomId !== state.activeRoomId) return;
+
+                if (msg.type === 'TX_START') {
+                    clearTimeout(rxEndDelayTimeout);
+                    rxNextPlayTime = 0;
+                    setIncomingRxState(true, msg.callerId);
+                    playSquelchNoise(0.06);
+                    addCommsLog(msg.callerId, 'Sinyal masuk (RX)...', 'rx');
+                } else if (msg.type === 'TX_END') {
+                    scheduleGracefulRxEnd(msg.callerId, msg.rogerTone);
+                } else if (msg.type === 'AUDIO_BINARY' && msg.packet) {
+                    handleIncomingBinaryAudio(msg.packet);
+                }
+            };
+        }
+
+        function decodePayloadText(payload) {
+            if (typeof payload === 'string') return payload;
+            if (payload instanceof Uint8Array) return textDecoder.decode(payload);
+            if (payload instanceof ArrayBuffer) return textDecoder.decode(new Uint8Array(payload));
+            return String(payload || '');
+        }
+
+        function connectMqttNetwork() {
+            if (mqttClient) {
+                try { mqttClient.end(true); } catch (e) {}
+                mqttClient = null;
+            }
+            if (presenceInterval) {
+                clearInterval(presenceInterval);
+                presenceInterval = null;
+            }
+
+            updateNetBadge('connecting');
+
+            if (typeof mqtt === 'undefined') {
+                updateNetBadge('offline');
+                return;
+            }
+
+            const brokerUrl = BROKER_ENDPOINTS[brokerIndex % BROKER_ENDPOINTS.length];
+            const baseTopic = `rgrcommunity/v2/${state.networkCode}`;
+
+            mqttClient = mqtt.connect(brokerUrl, {
+                clientId: `rgr_${myClientUid}_${Date.now().toString(36)}`,
+                clean: true,
+                connectTimeout: 7000,
+                reconnectPeriod: 3000
+            });
+
+            mqttClient.on('connect', () => {
+                mqttConnected = true;
+                updateNetBadge('online');
+
+                mqttClient.subscribe(`${baseTopic}/signal/${state.activeRoomId}`);
+                mqttClient.subscribe(`${baseTopic}/audio/${state.activeRoomId}`);
+                mqttClient.subscribe(`${baseTopic}/rooms`);
+                mqttClient.subscribe(`${baseTopic}/sync_req`);
+                mqttClient.subscribe(`${baseTopic}/admin_cmd`);
+                mqttClient.subscribe(`${baseTopic}/presence/+`);
+
+                publishPresence();
+                presenceInterval = setInterval(publishPresence, 10000);
+
+                if (state.isAdmin) {
+                    // Konsol Administrator langsung mempublikasikan daftar room ke server
+                    broadcastRoomSync();
+                } else {
+                    // Client meminta daftar room terbaru dari Konsol Administrator yang aktif
+                    publishMqttJson(`${baseTopic}/sync_req`, {
+                        uid: myClientUid,
+                        callerId: state.callerId
+                    });
+                    if (radioChannel) {
+                        radioChannel.postMessage({
+                            type: 'SYNC_REQ',
+                            networkCode: state.networkCode,
+                            uid: myClientUid
+                        });
+                    }
+                }
+            });
+
+            mqttClient.on('reconnect', () => {
+                updateNetBadge('connecting');
+            });
+
+            mqttClient.on('offline', () => {
+                mqttConnected = false;
+                updateNetBadge('offline');
+            });
+
+            mqttClient.on('error', () => {
+                mqttConnected = false;
+                brokerIndex++;
+                updateNetBadge('offline');
+            });
+
+            mqttClient.on('message', (topic, payload) => {
+                if (topic.startsWith(`${baseTopic}/audio/`)) {
+                    handleIncomingBinaryAudio(payload);
+                    return;
+                }
+
+                try {
+                    const rawText = decodePayloadText(payload);
+                    const msg = JSON.parse(rawText);
+                    if (!msg) return;
+
+                    if (topic === `${baseTopic}/rooms`) {
+                        if (msg.uid !== myClientUid && Array.isArray(msg.rooms) && msg.rooms.length > 0) {
+                            // Jika kedua pihak adalah admin, gunakan timestamp terbaru; jika client, selalu ikuti server admin
+                            if (!state.isAdmin || (msg.updatedAt && msg.updatedAt > state.roomsUpdatedAt)) {
+                                applyIncomingRoomSync(msg.rooms, msg.updatedAt);
+                                addCommsLog('SERVER', `Daftar room (${msg.rooms.length} CH) disinkronkan dari Konsol Admin`, 'sys');
+                            }
+                        }
+                    } else if (topic === `${baseTopic}/sync_req`) {
+                        if (msg.uid !== myClientUid && state.isAdmin) {
+                            broadcastRoomSync();
+                        }
+                    } else if (topic === `${baseTopic}/admin_cmd`) {
+                        if (msg.uid === myClientUid) return;
+                        if (msg.type === 'ADMIN_BROADCAST') {
+                            showBroadcastBanner(`${msg.sender}: ${msg.message}`);
+                            addCommsLog('BROADCAST', msg.message, 'sys');
+                        } else if (msg.type === 'ADMIN_MOVE_CLIENT' && msg.targetUid === myClientUid) {
+                            selectRoom(msg.targetRoomId);
+                            showToast(`Admin memindahkan Anda ke room "${msg.targetRoomName}"`, 'info');
+                        }
+                    } else if (topic.startsWith(`${baseTopic}/signal/`)) {
+                        if (msg.uid === myClientUid || msg.roomId !== state.activeRoomId) return;
+                        if (msg.type === 'TX_START') {
+                            clearTimeout(rxEndDelayTimeout);
+                            rxNextPlayTime = 0;
+                            setIncomingRxState(true, msg.callerId);
+                            playSquelchNoise(0.06);
+                            addCommsLog(msg.callerId, 'Sinyal masuk (RX)...', 'rx');
+                        } else if (msg.type === 'TX_END') {
+                            scheduleGracefulRxEnd(msg.callerId, msg.rogerTone);
+                        }
+                    } else if (topic.startsWith(`${baseTopic}/presence/`)) {
+                        if (msg.uid && msg.uid !== myClientUid) {
+                            state.onlinePeers[msg.uid] = {
+                                roomId: msg.roomId,
+                                callerId: msg.callerId,
+                                isAdmin: !!msg.isAdmin,
+                                status: msg.status || 'STANDBY',
+                                lastSeen: Date.now()
+                            };
+                            renderRooms();
+                            renderConnectedClients();
+                        }
+                    }
+                } catch (e) {}
+            });
+        }
+
+        function publishMqttJson(topic, obj, retain = false) {
+            if (mqttClient && mqttConnected) {
+                mqttClient.publish(topic, JSON.stringify(obj), { qos: 0, retain });
+            }
+        }
+
+        function publishPresence() {
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/presence/${myClientUid}`, {
+                uid: myClientUid,
+                roomId: state.activeRoomId,
+                callerId: state.callerId,
+                isAdmin: state.isAdmin,
+                status: state.isTxActive ? 'TX' : (state.isRxActive ? 'RX' : 'STANDBY')
+            });
+        }
+
+        function broadcastRoomSync() {
+            const payload = {
+                uid: myClientUid,
+                rooms: state.rooms,
+                updatedAt: state.roomsUpdatedAt || Date.now()
+            };
+            publishMqttJson(`rgrcommunity/v2/${state.networkCode}/rooms`, payload, true);
+
+            if (radioChannel) {
+                radioChannel.postMessage({
+                    type: 'ROOM_SYNC',
+                    networkCode: state.networkCode,
+                    rooms: state.rooms,
+                    updatedAt: payload.updatedAt
+                });
+            }
+        }
+
+        function scheduleGracefulRxEnd(callerId, rogerTone = null) {
+            clearTimeout(rxEndDelayTimeout);
+            const remainingMs = audioCtx ? Math.max(0, (rxNextPlayTime - audioCtx.currentTime) * 1000) : 0;
+            rxEndDelayTimeout = setTimeout(() => {
+                setIncomingRxState(false, null);
+                playRogerBeep(rogerTone);
+                addCommsLog(callerId, 'Sinyal masuk RX selesai', 'rx');
+            }, Math.min(1500, remainingMs + 60));
+        }
+
+        function updateNetBadge(status) {
+            const badge = document.getElementById('net-status-badge');
+            if (!badge) return;
+            if (status === 'online') {
+                badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> SERVER ONLINE &bull; ${escapeHtml(state.networkCode)}`;
+            } else if (status === 'connecting') {
+                badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/10 text-amber-400 border border-amber-500/30';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span> MENGHUBUNGKAN...`;
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono bg-red-500/15 text-red-400 border border-red-500/30';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span> MODE LOKAL`;
+            }
+        }
+
+        // ==========================================
+        // 10. ANIMASI LED BAR TX/RX, VOX & LOGGING
+        // ==========================================
+        function startMeterAnimationLoop() {
+            const txData = new Uint8Array(128);
+            const rxData = new Uint8Array(128);
+
+            function tick() {
+                if (txAnalyser && state.micAvailable) {
+                    txAnalyser.getByteTimeDomainData(txData);
+                    let sumSq = 0;
+                    for (let i = 0; i < txData.length; i++) {
+                        const v = (txData[i] - 128) / 128;
+                        sumSq += v * v;
+                    }
+                    const rms = Math.sqrt(sumSq / txData.length);
+                    const currentDb = rms > 0.0001 ? Math.max(-60, 20 * Math.log10(rms)) : -60;
+                    const normalized = Math.max(0, Math.min(1, (currentDb + 60) / 55));
+
+                    if (state.settings.voxEnabled && !state.isTxLatched) {
+                        if (currentDb >= state.settings.squelchDb) {
+                            clearTimeout(voxHoldTimer);
+                            voxHoldTimer = null;
+                            if (!state.isTxActive) startTx();
+                        } else if (state.isTxActive && !voxHoldTimer) {
+                            voxHoldTimer = setTimeout(() => {
+                                voxHoldTimer = null;
+                                if (!state.isTxLatched) stopTx();
+                            }, 850);
+                        }
+                    }
+
+                    if (state.isTxActive) {
+                        const gatedLevel = currentDb < state.settings.squelchDb ? 0.05 : normalized;
+                        updateLedBarVisuals('tx', gatedLevel);
+                        if (txCompressor && state.settings.txCompressor) {
+                            const gr = Math.abs(txCompressor.reduction || 0);
+                            const grBadge = document.getElementById('comp-gr-badge');
+                            const grBar = document.getElementById('comp-gr-bar');
+                            if (grBadge) grBadge.textContent = `GR: -${gr.toFixed(1)} dB`;
+                            if (grBar) grBar.style.width = `${Math.min(100, gr * 5)}%`;
+                        }
+                    } else {
+                        const grBadge = document.getElementById('comp-gr-badge');
+                        const grBar = document.getElementById('comp-gr-bar');
+                        if (grBadge && grBadge.textContent !== 'GR: 0.0 dB') grBadge.textContent = 'GR: 0.0 dB';
+                        if (grBar && grBar.style.width !== '0%') grBar.style.width = '0%';
+                    }
+                } else if (state.isTxActive) {
+                    updateLedBarVisuals('tx', 0.15 + Math.random() * 0.25);
+                }
+
+                if (state.isRxActive) {
+                    let rxNorm = rxSimulatedLevel;
+                    if (rxAnalyser) {
+                        rxAnalyser.getByteTimeDomainData(rxData);
+                        let sumSq = 0;
+                        for (let i = 0; i < rxData.length; i++) {
+                            const v = (rxData[i] - 128) / 128;
+                            sumSq += v * v;
+                        }
+                        const rms = Math.sqrt(sumSq / rxData.length);
+                        const rxDb = rms > 0.0001 ? Math.max(-60, 20 * Math.log10(rms)) : -60;
+                        const liveNorm = Math.max(0, Math.min(1, (rxDb + 60) / 55));
+                        rxNorm = Math.max(rxNorm, liveNorm);
+                    }
+                    updateLedBarVisuals('rx', rxNorm);
+                }
+
+                requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+        }
+
+        function updateLedBarVisuals(type, level0to1) {
+            const activeSegs = Math.round(level0to1 * 16);
+            const dbDisplay = Math.round(-60 + level0to1 * 60);
+            const dbEl = document.getElementById(`${type}-db-value`);
+            const ledEl = document.getElementById(`led-${type}-indicator`);
+
+            if (dbEl) dbEl.textContent = `${dbDisplay} dB`;
+
+            if (ledEl) {
+                if (level0to1 > 0.02) {
+                    ledEl.className = type === 'tx'
+                        ? 'w-3 h-3 rounded-full bg-red-500 border border-red-300 shadow-led-tx transition-all duration-75'
+                        : 'w-3 h-3 rounded-full bg-emerald-400 border border-emerald-200 shadow-led-rx transition-all duration-75';
+                } else {
+                    ledEl.className = type === 'tx'
+                        ? 'w-3 h-3 rounded-full bg-red-950 border border-red-800 transition-all duration-75'
+                        : 'w-3 h-3 rounded-full bg-emerald-950 border border-emerald-800 transition-all duration-75';
+                }
+            }
+
+            for (let i = 0; i < 16; i++) {
+                const seg = document.getElementById(`${type}-seg-${i}`);
+                if (!seg) continue;
+                if (i < activeSegs) {
+                    if (i >= 13) {
+                        seg.className = 'h-full rounded-[2px] bg-red-500 shadow-sm transition-all duration-75';
+                    } else if (i >= 10) {
+                        seg.className = 'h-full rounded-[2px] bg-amber-400 shadow-sm transition-all duration-75';
+                    } else {
+                        seg.className = type === 'tx'
+                            ? 'h-full rounded-[2px] bg-sky-400 shadow-sm transition-all duration-75'
+                            : 'h-full rounded-[2px] bg-emerald-400 shadow-sm transition-all duration-75';
+                    }
+                } else {
+                    seg.className = 'h-full rounded-[2px] bg-gray-800/70 transition-all duration-75';
+                }
+            }
+        }
+
+        function addCommsLog(sender, message, type = 'sys') {
+            const logEl = document.getElementById('comms-log');
+            if (!logEl) return;
+
+            if (logEl.children.length === 1 && logEl.children[0].classList.contains('italic')) {
+                logEl.innerHTML = '';
+            }
+
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            const colorMap = {
+                tx: 'text-red-400',
+                rx: 'text-emerald-400',
+                sys: 'text-sky-400'
+            };
+            const tagColor = colorMap[type] || 'text-gray-400';
+
+            const row = document.createElement('div');
+            row.className = 'flex items-baseline gap-1.5 leading-tight';
+            row.innerHTML = `
+                <span class="text-gray-600 shrink-0">[${timeStr}]</span>
+                <span class="font-bold ${tagColor} shrink-0">${escapeHtml(sender)}:</span>
+                <span class="text-gray-300 break-words">${escapeHtml(message)}</span>
+            `;
+            logEl.appendChild(row);
+            while (logEl.children.length > 40) {
+                logEl.removeChild(logEl.firstChild);
+            }
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function clearLogs() {
+            const logEl = document.getElementById('comms-log');
+            if (logEl) {
+                logEl.innerHTML = '<div class="text-gray-500 italic">Log transmisi dibersihkan.</div>';
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+
+            const colors = {
+                success: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+                error: 'bg-red-950/95 border-red-500/60 text-red-200',
+                info: 'bg-gray-900/95 border-sky-500/50 text-gray-200'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-200 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-6px)';
+                setTimeout(() => toast.remove(), 220);
+            }, 3200);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+    </script>
+</body>
+</html>
